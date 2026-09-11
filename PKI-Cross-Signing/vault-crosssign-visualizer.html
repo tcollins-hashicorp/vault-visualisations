@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vault PKI Cross-Signing Migration · CE to Enterprise on EKS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0b0b0e;
+    --ink-2:#101015;
+    --panel:#17171d;
+    --panel-2:#1d1d25;
+    --wire:rgba(255,255,255,.09);
+    --wire-strong:rgba(255,255,255,.16);
+    --paper:#f4f4f2;
+    --muted:#8b8b96;
+    --muted-2:#6a6a74;
+    --yellow:#ffcf25;
+    --yellow-dim:rgba(255,207,37,.14);
+    --steel:#7fb0c9;
+    --steel-dim:rgba(127,176,201,.14);
+    --ok:#7dd0a3;
+    --font-ui:"Space Grotesk",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:
+      radial-gradient(120% 80% at 50% -10%, #141420 0%, var(--ink) 55%) fixed;
+    color:var(--paper);
+    font-family:var(--font-ui);
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    min-height:100vh;
+  }
+  .frame{max-width:1080px;margin:0 auto;padding:28px 22px 40px}
+
+  /* header */
+  header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;
+    padding-bottom:18px;border-bottom:1px solid var(--wire)}
+  .brand{display:flex;align-items:center;gap:16px}
+  .brand .logo{height:30px;display:block}
+  .brand .logo svg{height:30px;width:auto;display:block}
+  .brand .divider{width:1px;height:30px;background:var(--wire-strong)}
+  .brand .titles{display:flex;flex-direction:column}
+  .brand .eyebrow{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--yellow);font-weight:600}
+  .brand h1{font-size:19px;font-weight:600;margin:2px 0 0;letter-spacing:-.01em}
+  .brand h1 .arrow{color:var(--muted);font-weight:400;padding:0 6px}
+  .stepcount{font-family:var(--font-mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  .stepcount b{color:var(--paper);font-weight:700}
+
+  /* progress rail */
+  .rail{display:flex;gap:6px;margin:18px 0 24px}
+  .rail button{flex:1;height:6px;border:0;padding:0;border-radius:3px;background:var(--panel-2);cursor:pointer;
+    transition:background .25s ease;position:relative}
+  .rail button:hover{background:#2a2a34}
+  .rail button.done{background:rgba(255,207,37,.4)}
+  .rail button.here{background:var(--yellow)}
+  .rail button:focus-visible{outline:2px solid var(--yellow);outline-offset:3px}
+
+  /* stage */
+  .stage{position:relative}
+  .clusters{display:grid;grid-template-columns:1fr 96px 1fr;gap:0;align-items:stretch}
+
+  .cluster{
+    background:linear-gradient(180deg,var(--panel) 0%,var(--panel-2) 100%);
+    border:1px solid var(--wire);border-radius:14px;padding:18px 18px 20px;
+    transition:border-color .3s ease, box-shadow .3s ease, opacity .3s ease;
+    min-height:230px;display:flex;flex-direction:column}
+  .cluster.dim{opacity:.5}
+  .cluster.active-ce{border-color:var(--steel);box-shadow:0 0 0 1px var(--steel),0 14px 40px -20px var(--steel)}
+  .cluster.active-eks{border-color:var(--yellow);box-shadow:0 0 0 1px var(--yellow),0 14px 40px -18px rgba(255,207,37,.55)}
+
+  .cluster .chead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px}
+  .cluster .cname{font-size:15px;font-weight:600;letter-spacing:-.01em}
+  .cluster .ctag{font-family:var(--font-mono);font-size:10.5px;letter-spacing:.04em;padding:3px 7px;border-radius:999px;
+    border:1px solid var(--wire-strong);color:var(--muted);white-space:nowrap}
+  .cluster.ce .ctag{color:var(--steel)}
+  .cluster.eks .ctag{color:var(--yellow)}
+  .cluster .chost{font-family:var(--font-mono);font-size:11px;color:var(--muted-2);margin-bottom:14px}
+
+  .holds-label{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted-2);margin:2px 0 8px}
+  .holds{display:flex;flex-direction:column;gap:7px}
+  .holds .empty{font-family:var(--font-mono);font-size:12px;color:var(--muted-2);font-style:italic}
+
+  .chip{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;border:1px solid var(--wire);
+    background:var(--ink-2);font-size:12.5px;transition:transform .3s ease, opacity .3s ease, border-color .3s ease}
+  .chip svg{flex:0 0 auto;width:15px;height:15px}
+  .chip .clabel{font-weight:500}
+  .chip .csub{font-family:var(--font-mono);font-size:10.5px;color:var(--muted);margin-left:auto;white-space:nowrap}
+  .chip.t-issuer svg{color:var(--paper)}
+  .chip.t-key svg{color:var(--yellow)}
+  .chip.t-file svg{color:var(--steel)}
+  .chip.t-role svg{color:var(--ok)}
+  .chip.t-leaf svg{color:var(--ok)}
+  .chip.pinned{border-color:rgba(255,207,37,.45);background:linear-gradient(90deg,var(--yellow-dim),var(--ink-2) 60%)}
+  .chip.pinned .lock{margin-left:auto;display:flex;align-items:center;gap:5px;color:var(--yellow);font-family:var(--font-mono);font-size:10px}
+  .chip.pinned .lock svg{width:12px;height:12px}
+  .chip.is-new{animation:pop .45s ease}
+  .chip.consumed{opacity:.32;text-decoration:line-through;text-decoration-color:var(--muted-2)}
+  @keyframes pop{from{transform:translateY(6px);opacity:0}to{transform:translateY(0);opacity:1}}
+
+  /* transfer lane */
+  .lane{position:relative;display:flex;align-items:center;justify-content:center}
+  .lane .rule{position:absolute;top:50%;left:8px;right:8px;height:1px;background:repeating-linear-gradient(90deg,var(--wire-strong) 0 6px,transparent 6px 12px)}
+  .lane .dirnote{position:relative;z-index:2;text-align:center;font-family:var(--font-mono);font-size:10px;color:var(--muted-2);
+    background:var(--ink);padding:4px 2px;border-radius:6px;max-width:88px}
+
+  .packet{position:absolute;top:calc(50% - 18px);z-index:5;display:flex;align-items:center;gap:7px;
+    padding:7px 11px;border-radius:9px;font-family:var(--font-mono);font-size:11px;font-weight:500;
+    background:var(--panel-2);border:1px solid var(--yellow);color:var(--paper);
+    box-shadow:0 10px 30px -12px rgba(0,0,0,.8);white-space:nowrap;opacity:0;pointer-events:none;
+    transition:left .95s cubic-bezier(.5,0,.2,1),opacity .3s ease}
+  .packet svg{width:13px;height:13px;color:var(--steel)}
+  .packet.show{opacity:1}
+
+  /* terminal */
+  .term{margin-top:20px;background:#0a0a0d;border:1px solid var(--wire);border-radius:12px;overflow:hidden}
+  .term .tbar{display:flex;align-items:center;gap:8px;padding:9px 13px;border-bottom:1px solid var(--wire);background:#0e0e12}
+  .term .dot{width:10px;height:10px;border-radius:50%}
+  .term .dot.r{background:#ff5f56}.term .dot.y{background:#ffbd2e}.term .dot.g{background:#27c93f}
+  .term .twho{margin-left:8px;font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+  .term .twho b{color:var(--paper)}
+  .term .tbadge{margin-left:auto;font-family:var(--font-mono);font-size:10px;letter-spacing:.05em;
+    padding:3px 8px;border-radius:999px;border:1px solid var(--wire-strong)}
+  .term .tbadge.ce{color:var(--steel);border-color:rgba(127,176,201,.4)}
+  .term .tbadge.eks{color:var(--yellow);border-color:rgba(255,207,37,.4)}
+  .term .tbadge.xfer{color:var(--muted)}
+  .term .tbody{padding:15px 16px;font-family:var(--font-mono);font-size:12.5px;line-height:1.7;overflow-x:auto}
+  .term .line{white-space:pre;display:block}
+  .term .prompt{color:var(--muted)}
+  .term .prompt .u-ce{color:var(--steel)}
+  .term .prompt .u-eks{color:var(--yellow)}
+  .term .cmd{color:var(--paper)}
+  .term .flag{color:#c9b6ff}
+  .term .str{color:#9ce0b4}
+  .term .comment{color:var(--muted-2)}
+  .term .res{color:var(--ok);display:block;margin-top:4px}
+  .term .res.warnkey{color:var(--yellow)}
+
+  /* chain strip */
+  .chain{margin-top:16px;display:none;align-items:center;gap:0;flex-wrap:wrap}
+  .chain.show{display:flex}
+  .chain .node{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:9px;border:1px solid var(--wire);
+    background:var(--ink-2);font-size:12px;font-weight:500}
+  .chain .node svg{width:14px;height:14px}
+  .chain .node.leaf svg{color:var(--ok)}
+  .chain .node.b svg{color:var(--yellow)}
+  .chain .node.a svg{color:var(--steel)}
+  .chain .link{font-family:var(--font-mono);font-size:12px;color:var(--muted-2);padding:0 10px}
+  .chain .link.bridge{color:var(--yellow)}
+  .chain .caption{width:100%;font-size:11.5px;color:var(--muted);margin-top:8px}
+  .chain .caption b{color:var(--yellow);font-weight:600}
+
+  /* narrative + controls */
+  .narrate{margin-top:18px;display:flex;gap:14px;align-items:flex-start}
+  .narrate .num{font-family:var(--font-mono);font-size:12px;color:var(--yellow);border:1px solid rgba(255,207,37,.4);
+    border-radius:8px;padding:6px 9px;font-weight:700;white-space:nowrap}
+  .narrate .txt h2{font-size:16px;font-weight:600;margin:2px 0 4px;letter-spacing:-.01em}
+  .narrate .txt p{margin:0;color:var(--muted);font-size:13.5px;max-width:70ch}
+
+  .controls{display:flex;align-items:center;gap:10px;margin-top:24px;flex-wrap:wrap}
+  .btn{font-family:var(--font-ui);font-size:13px;font-weight:600;border-radius:10px;padding:11px 18px;cursor:pointer;
+    border:1px solid var(--wire-strong);background:var(--panel);color:var(--paper);transition:background .2s,border-color .2s,transform .05s}
+  .btn:hover{background:var(--panel-2);border-color:var(--muted-2)}
+  .btn:active{transform:translateY(1px)}
+  .btn:focus-visible{outline:2px solid var(--yellow);outline-offset:3px}
+  .btn[disabled]{opacity:.35;cursor:not-allowed}
+  .btn.primary{background:var(--yellow);color:#1a1400;border-color:var(--yellow)}
+  .btn.primary:hover{background:#ffd94e}
+  .btn.ghost{background:transparent}
+  .spacer{flex:1}
+  .btn.auto[aria-pressed="true"]{border-color:var(--yellow);color:var(--yellow)}
+
+  footer.legend{margin-top:30px;padding-top:18px;border-top:1px solid var(--wire);display:flex;
+    align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .legend .keys{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+  .legend .keys span{display:flex;align-items:center;gap:6px}
+  .legend .keys svg{width:13px;height:13px}
+  .legend .keys .k-key{color:var(--yellow)}.legend .keys .k-file{color:var(--steel)}.legend .keys .k-lock{color:var(--yellow)}
+  .legend .hc{display:flex;align-items:center;gap:9px;font-size:11px;color:var(--muted-2);font-family:var(--font-mono)}
+  .legend .hc svg{height:15px;width:auto;color:var(--muted)}
+
+  @media (max-width:760px){
+    .clusters{grid-template-columns:1fr;gap:12px}
+    .lane{min-height:44px}
+    .lane .rule{top:50%;left:20%;right:20%}
+    .packet{display:none}
+    .brand h1{font-size:16px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{animation:none!important}
+    .packet{transition:opacity .2s ease!important}
+  }
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-label="HashiCorp Vault">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="16.55 0 163.61 72"><path d="m16.55 10.39 26.46 51.5 26.65-51.5zm22.34 20.44h-4.22v-4.21h4.22zm0-6.32h-4.22v-4.22h4.22zm6.32 12.65h-4.22v-4.22h4.22zm0-6.32h-4.22v-4.21h4.22zm0-6.32h-4.22V20.3h4.22zm6.29 6.32h-4.22v-4.21h4.22zm-4.22-6.32V20.3h4.22v4.22z" style="fill:#ffcf25"></path><path d="m94.16 50.99-8.2-28h5.4l6.5 23.4h1.4l6.6-23.4h5.1l-8.2 28zm23.5.3c-4.1 0-6.7-2.2-6.7-5.8 0-4.2 3-5.6 6.6-6.4l6.1-1.4v-.4c0-2.1-1.4-3.4-3.5-3.4s-3.5 1.2-3.9 3.1l-4.4-.5c.7-3.8 3.9-6.2 8.5-6.2 5 0 8.3 3.2 8.3 7.8v8.4c0 .5.1.7.5.7h1.1v3.9h-3c-1.9 0-2.8-.6-2.8-2.2q0-.75.3-1.8l-.4-.2c-1.5 3-3.7 4.4-6.7 4.4m-1.8-6.2c0 1.6 1.2 2.6 3 2.6 2.8 0 4.7-2 4.7-5.2v-1.6l-4.5 1.1c-2.2.6-3.2 1.3-3.2 3.1m30.9-3.3v-11.2h5v20.4h-4.9v-.8c0-1 .1-1.8.3-3.2l-.4-.2c-1.2 3-3.2 4.7-6.6 4.7-4.4 0-6.8-2.8-6.8-7.5v-13.4h5v12.8c0 2.7 1.2 4 3.7 4 2.7.1 4.7-2 4.7-5.6m15.7-19.6v23.9c0 .8.3 1 .8 1h2.4v3.9h-4.7c-2.4 0-3.6-1.3-3.6-3.7v-21.1h-3v-4zm13.3 28.8c-3.9 0-5.6-1.6-5.6-5.1v-11.3h-3.6v-4h3.6v-5.2h5v5.2h5v4h-5v10.6c0 1.3.5 1.8 1.5 1.8h3.5v4z" style="fill:#fff"></path></svg>
+      </span>
+      <span class="divider"></span>
+      <span class="titles">
+        <span class="eyebrow">PKI migration runbook</span>
+        <h1>Cross-signing<span class="arrow">·</span>Community <span class="arrow">&rarr;</span> Enterprise on EKS</h1>
+      </span>
+    </div>
+    <div class="stepcount">step <b id="scNow">1</b> / <span id="scTot">9</span></div>
+  </header>
+
+  <nav class="rail" id="rail" aria-label="Steps"></nav>
+
+  <div class="stage">
+    <div class="clusters">
+      <section class="cluster ce" id="ceCard">
+        <div class="chead">
+          <span class="cname">CE cluster</span>
+          <span class="ctag">Community Edition</span>
+        </div>
+        <div class="chost">vault @ ce-community · Raft</div>
+        <div class="holds-label">holds</div>
+        <div class="holds" id="ceHolds"></div>
+      </section>
+
+      <div class="lane" id="lane">
+        <div class="rule"></div>
+        <div class="dirnote" id="dirnote">offline<br>file hand-off</div>
+      </div>
+
+      <section class="cluster eks" id="eksCard">
+        <div class="chead">
+          <span class="cname">EKS cluster</span>
+          <span class="ctag">Enterprise · new</span>
+        </div>
+        <div class="chost">vault @ eks-enterprise · Raft + KMS unseal</div>
+        <div class="holds-label">holds</div>
+        <div class="holds" id="eksHolds"></div>
+      </section>
+
+      <div class="packet" id="packet"></div>
+    </div>
+
+    <div class="term">
+      <div class="tbar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span class="twho" id="twho"></span>
+        <span class="tbadge" id="tbadge"></span>
+      </div>
+      <div class="tbody" id="tbody"></div>
+    </div>
+
+    <div class="chain" id="chain">
+      <span class="node leaf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>leaf cert</span>
+      <span class="link">&larr; signed by</span>
+      <span class="node b"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 4-3 7-7 9-4-2-7-5-7-9V7z"/></svg>CA-B (EKS)</span>
+      <span class="link bridge">&larr; cross-signed by</span>
+      <span class="node a"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 4-3 7-7 9-4-2-7-5-7-9V7z"/></svg>CA-A (CE)</span>
+      <span class="caption">Existing clients already trust <b>CA-A</b>, so this chain validates the day you cut over. No trust-store change needed up front.</span>
+    </div>
+
+    <div class="narrate">
+      <span class="num" id="nNum">01</span>
+      <div class="txt">
+        <h2 id="nTitle"></h2>
+        <p id="nWhy"></p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button class="btn ghost" id="prev">&larr; Back</button>
+      <button class="btn primary" id="next">Next &rarr;</button>
+      <span class="spacer"></span>
+      <button class="btn auto" id="auto" aria-pressed="false">Auto-play</button>
+      <button class="btn ghost" id="restart">Restart</button>
+    </div>
+  </div>
+
+  <footer class="legend">
+    <div class="keys">
+      <span><svg class="k-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8m-3 0h3v3"/></svg>private key</span>
+      <span><svg class="k-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/></svg>file in transit</span>
+      <span><svg class="k-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>pinned · never leaves its cluster</span>
+    </div>
+    <div class="hc">
+      <svg viewBox="0 0 512 512" fill="currentColor"><path d="M372.1 43.9V329l-75.8 43.6v-82.4h-80.5V512l-75.5-43.9V183l75.5-43.6v83h80.5V0zm125.6 72.7v279.2L296.3 512v-87.4l126-72.7V72.7zm-282-29.2L90.1 160.1v279.2l-75.8-43.9V116.3L215.7 0z"/></svg>
+      built on the official Vault cross-sign flow
+    </div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  // ---- icon set ----
+  var ICON = {
+    issuer:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 4-3 7-7 9-4-2-7-5-7-9V7z"/><path d="M9 12l2 2 4-4"/></svg>',
+    key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8m-3 0h3v3"/></svg>',
+    file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2h8l4 4v16H6z"/><path d="M14 2v4h4"/></svg>',
+    role:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M4.2 7.5l2.6 1.5M17.2 15l2.6 1.5M4.2 16.5l2.6-1.5M17.2 9l2.6-1.5"/></svg>',
+    leaf:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12l2.5 2.5L16 9"/></svg>',
+    lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>'
+  };
+
+  // chip helper: {type,label,sub,pinned,state}
+  function chip(c){
+    var cls = 'chip t-'+c.type + (c.pinned?' pinned':'') + (c.state==='new'?' is-new':'') + (c.state==='consumed'?' consumed':'');
+    var right = c.pinned
+      ? '<span class="lock">'+ICON.lock+' pinned</span>'
+      : (c.sub? '<span class="csub">'+c.sub+'</span>' : '');
+    return '<div class="'+cls+'">'+ICON[c.type]+'<span class="clabel">'+c.label+'</span>'+right+'</div>';
+  }
+
+  // terminal line builders
+  function P(host){ // prompt
+    var u = host==='ce' ? '<span class="u-ce">operator@ce-community</span>' : '<span class="u-eks">operator@eks-enterprise</span>';
+    return '<span class="prompt">'+u+':~$ </span>';
+  }
+
+  // ---- step model ----
+  // active: 'ce' | 'eks' | 'xfer-csr' | 'xfer-cert' | 'both' | 'none'
+  var A_KEY   = {type:'key',   label:'CA-A private key', pinned:true};
+  var A_ISS   = {type:'issuer',label:'Root CA A',        sub:'issuer'};
+  var B_KEY   = {type:'key',   label:'CA-B private key', pinned:true};
+  var B_ISS   = {type:'issuer',label:'new-root',         sub:'CA-B'};
+
+  var STEPS = [
+    { // 0
+      active:'none',
+      ce:[A_ISS, A_KEY],
+      eks:[{type:'file',label:'no PKI yet',state:'empty'}],
+      badge:'overview', who:'The goal',
+      term:['<span class="comment"># CA-A on the CE cluster issues today\'s certificates.</span>',
+            '<span class="comment"># You want CA-B on EKS to take over without a flag day.</span>',
+            '<span class="comment"># Cross-signing lets CA-A vouch for CA-B, so existing</span>',
+            '<span class="comment"># trust keeps validating while you migrate on your own clock.</span>'],
+      title:'The bridge you are building',
+      why:'Clients trust CA-A now. You will have CA-A sign a certificate over CA-B\u2019s key, so leaves from EKS chain back to a CA every client already trusts.',
+      chain:false, dir:'offline<br>file hand-off'
+    },
+    { // 1
+      active:'eks', host:'eks',
+      ce:[A_ISS, A_KEY],
+      eks:[Object.assign({state:'new'},B_ISS), Object.assign({state:'new'},B_KEY)],
+      badge:'runs on EKS', who:'EKS cluster',
+      term:[P('eks')+'<span class="cmd">vault secrets enable </span><span class="flag">-path=</span><span class="str">pki_new</span><span class="cmd"> pki</span>',
+            P('eks')+'<span class="cmd">vault write </span><span class="flag">-format=json</span><span class="cmd"> pki_new/root/generate/internal \\</span>',
+            '<span class="cmd">  common_name=</span><span class="str">"Example New Root CA"</span><span class="cmd"> issuer_name=</span><span class="str">"new-root"</span><span class="cmd"> \\</span>',
+            '<span class="cmd">  key_bits=4096 ttl=87600h</span>',
+            '<span class="res">\u2192 issuer "new-root" created \u00b7 private key stored, non-exportable</span>'],
+      title:'Create CA-B on EKS',
+      why:'Stand up a fresh CA with its own key on the new cluster. The key is generated internal, so it stays inside EKS the whole time.',
+      chain:false, dir:'offline<br>file hand-off'
+    },
+    { // 2
+      active:'eks', host:'eks',
+      ce:[A_ISS, A_KEY],
+      eks:[B_ISS, B_KEY, {type:'file',label:'cross.csr',sub:'CSR',state:'new'}],
+      badge:'runs on EKS', who:'EKS cluster',
+      term:[P('eks')+'<span class="cmd">NEW_KEY=$(vault read </span><span class="flag">-format=json</span><span class="cmd"> pki_new/issuer/new-root | jq -r .data.key_id)</span>',
+            P('eks')+'<span class="cmd">vault write </span><span class="flag">-format=json</span><span class="cmd"> pki_new/intermediate/cross-sign \\</span>',
+            '<span class="cmd">  key_ref=</span><span class="str">"$NEW_KEY"</span><span class="cmd"> common_name=</span><span class="str">"Example New Root CA"</span><span class="cmd"> \\</span>',
+            '<span class="cmd">  | jq -r .data.csr > </span><span class="str">cross.csr</span>',
+            '<span class="res">\u2192 wrote cross.csr (a CSR over CA-B\u2019s public key)</span>'],
+      title:'Generate the cross-sign CSR',
+      why:'Ask EKS for a signing request built from CA-B\u2019s key. This is the only thing CA-A needs in order to vouch for CA-B.',
+      chain:false, dir:'offline<br>file hand-off'
+    },
+    { // 3
+      active:'xfer-csr', host:'xfer',
+      ce:[A_ISS, A_KEY, {type:'file',label:'cross.csr',sub:'arrived',state:'new'}],
+      eks:[B_ISS, B_KEY, {type:'file',label:'cross.csr',state:'consumed'}],
+      badge:'transfer', who:'EKS \u2192 CE',
+      term:[P('eks')+'<span class="comment"># no cluster-to-cluster network required</span>',
+            P('eks')+'<span class="cmd">scp </span><span class="str">cross.csr</span><span class="cmd"> operator@ce-host:/tmp/cross.csr</span>',
+            '<span class="res">\u2192 cross.csr delivered to the CE cluster</span>'],
+      title:'Carry the CSR to CE',
+      why:'Move the request as a file. Nothing sensitive travels: a CSR holds only CA-B\u2019s public key, so an offline copy is fine.',
+      chain:false, packet:{icon:'file',label:'cross.csr',dir:'rtl'}, dir:'CSR travels\nEKS \u2192 CE'
+    },
+    { // 4
+      active:'ce', host:'ce',
+      ce:[A_ISS, A_KEY, {type:'file',label:'bridged.pem',sub:'CA-A signed',state:'new'}],
+      eks:[B_ISS, B_KEY],
+      badge:'runs on CE', who:'CE cluster',
+      term:[P('ce')+'<span class="cmd">vault write </span><span class="flag">-format=json</span><span class="cmd"> \\</span>',
+            '<span class="cmd">  pki_old/issuer/</span><span class="str">&lt;A_ISSUER_REF&gt;</span><span class="cmd">/sign-intermediate \\</span>',
+            '<span class="cmd">  csr=@/tmp/cross.csr format=pem_bundle ttl=43800h \\</span>',
+            '<span class="cmd">  | jq -r .data.certificate > </span><span class="str">bridged.pem</span>',
+            '<span class="res warnkey">\u2192 CA-A signed the request \u00b7 A\u2019s private key never left this cluster</span>'],
+      title:'Sign the CSR with CA-A',
+      why:'CA-A issues a certificate over CA-B\u2019s key. The ttl you set here is the bridge lifetime and your hard deadline to finish the trust migration.',
+      chain:false, dir:'signing here\nkey stays put'
+    },
+    { // 5
+      active:'xfer-cert', host:'xfer',
+      ce:[A_ISS, A_KEY],
+      eks:[B_ISS, B_KEY, {type:'file',label:'bridged.pem',sub:'arrived',state:'new'}],
+      badge:'transfer', who:'CE \u2192 EKS',
+      term:[P('ce')+'<span class="cmd">scp </span><span class="str">bridged.pem</span><span class="cmd"> operator@eks-host:/tmp/bridged.pem</span>',
+            '<span class="res">\u2192 bridged.pem delivered back to the EKS cluster</span>'],
+      title:'Carry the signed cert back',
+      why:'Return the cross-signed certificate to EKS. It is a public certificate, so this hand-off carries nothing secret either.',
+      chain:false, packet:{icon:'file',label:'bridged.pem',dir:'ltr'}, dir:'cert travels\nCE \u2192 EKS'
+    },
+    { // 6
+      active:'eks', host:'eks',
+      ce:[A_ISS, A_KEY],
+      eks:[B_ISS, B_KEY, {type:'issuer',label:'bridged issuer',sub:'B \u2192 A',state:'new'}],
+      badge:'runs on EKS', who:'EKS cluster',
+      term:[P('eks')+'<span class="cmd">vault write pki_new/issuers/import/cert pem_bundle=@/tmp/bridged.pem</span>',
+            '<span class="res">\u2192 imported \u00b7 CA-B now has a second issuer that chains B \u2192 A</span>'],
+      title:'Import the cross-signed cert',
+      why:'EKS now holds two certificates for CA-B: its own self-signed one and the bridged one that chains up to CA-A.',
+      chain:true, dir:'offline<br>file hand-off'
+    },
+    { // 7
+      active:'eks', host:'eks',
+      ce:[A_ISS, A_KEY],
+      eks:[B_ISS, B_KEY, {type:'issuer',label:'bridged issuer',sub:'B \u2192 A'},
+           {type:'role',label:'role: app-certs',state:'new'},
+           {type:'leaf',label:'leaf: svc.internal',sub:'issued',state:'new'}],
+      badge:'runs on EKS', who:'EKS cluster',
+      term:[P('eks')+'<span class="cmd">vault write pki_new/roles/app-certs \\</span>',
+            '<span class="cmd">  allowed_domains=</span><span class="str">"internal.example.com"</span><span class="cmd"> allow_subdomains=true max_ttl=72h</span>',
+            P('eks')+'<span class="cmd">vault write pki_new/issue/app-certs common_name=</span><span class="str">"svc.internal.example.com"</span>',
+            '<span class="res">\u2192 leaf issued \u00b7 chain: leaf \u2192 CA-B \u2192 CA-A</span>'],
+      title:'Issue from CA-B, present the bridged chain',
+      why:'New leaves carry the chain up to CA-A. Any client trusting CA-A accepts them on day one, with no coordinated switch.',
+      chain:true, dir:'offline<br>file hand-off'
+    },
+    { // 8
+      active:'both', host:'both',
+      ce:[A_ISS, {type:'key',label:'CA-A private key',pinned:true}],
+      eks:[B_ISS, B_KEY, {type:'issuer',label:'bridged issuer',sub:'retire later'},
+           {type:'role',label:'role: app-certs'},{type:'leaf',label:'issuing leaves',sub:'live'}],
+      badge:'steady state', who:'Both clusters',
+      term:['<span class="comment"># transition, on your own schedule</span>',
+            '<span class="comment"># 1. clients keep trusting CA-A \u2192 new leaves validate today</span>',
+            '<span class="comment"># 2. roll CA-B into client trust stores through your config cycle</span>',
+            '<span class="comment"># 3. once A-chained leaves expire, drop the cross-signed issuer</span>',
+            '<span class="comment"># 4. retire CA-A and the CE cluster</span>'],
+      title:'Migrate trust, then retire the bridge',
+      why:'Push CA-B into trust stores over time. When the last A-chained leaf expires, remove the cross-signed issuer and decommission CA-A. The window is bounded by the ttl you set at signing.',
+      chain:true, dir:'both live\nduring cutover'
+    }
+  ];
+
+  // ---- render ----
+  var i = 0, autoTimer = null;
+  var el = function(id){return document.getElementById(id);};
+  var rail = el('rail'), packet = el('packet');
+
+  // build rail
+  STEPS.forEach(function(_,idx){
+    var b = document.createElement('button');
+    b.type='button'; b.setAttribute('aria-label','Go to step '+(idx+1));
+    b.addEventListener('click',function(){ go(idx); });
+    rail.appendChild(b);
+  });
+  el('scTot').textContent = STEPS.length;
+
+  function holdsHTML(list){
+    if(list && list.length===1 && list[0].state==='empty')
+      return '<div class="empty">'+list[0].label+'</div>';
+    return list.map(chip).join('');
+  }
+
+  function movePacket(p){
+    // desktop-only horizontal hand-off
+    if(!window.matchMedia('(min-width:761px)').matches){ packet.classList.remove('show'); return; }
+    packet.innerHTML = ICON[p.icon] + '<span>'+p.label+'</span>';
+    var start = p.dir==='rtl' ? '72%' : '28%';
+    var end   = p.dir==='rtl' ? '24%' : '76%';
+    packet.classList.remove('show');
+    packet.style.transition='none';
+    packet.style.left=start;
+    // force reflow, then animate
+    void packet.offsetWidth;
+    packet.style.transition='';
+    requestAnimationFrame(function(){
+      packet.classList.add('show');
+      requestAnimationFrame(function(){ packet.style.left=end; });
+    });
+  }
+
+  function render(){
+    var s = STEPS[i];
+
+    el('ceHolds').innerHTML  = holdsHTML(s.ce);
+    el('eksHolds').innerHTML = holdsHTML(s.eks);
+
+    var ce = el('ceCard'), eks = el('eksCard');
+    ce.className  = 'cluster ce';  eks.className = 'cluster eks';
+    if(s.active==='ce'){ ce.classList.add('active-ce'); eks.classList.add('dim'); }
+    else if(s.active==='eks'){ eks.classList.add('active-eks'); ce.classList.add('dim'); }
+    else if(s.active==='xfer-csr'){ eks.classList.add('active-eks'); }
+    else if(s.active==='xfer-cert'){ ce.classList.add('active-ce'); }
+    else if(s.active==='none'){ ce.classList.add('dim'); eks.classList.add('dim'); }
+    // 'both' leaves both lit
+
+    el('dirnote').innerHTML = s.dir.replace(/\n/g,'<br>');
+
+    var badge = el('tbadge'), where = 'xfer';
+    if(s.host==='ce') where='ce'; else if(s.host==='eks') where='eks';
+    badge.className = 'tbadge '+where;
+    badge.textContent = s.badge;
+    el('twho').innerHTML = '<b>'+s.who+'</b>';
+    el('tbody').innerHTML = s.term.map(function(l){return '<span class="line">'+l+'</span>';}).join('');
+
+    el('chain').classList.toggle('show', !!s.chain);
+
+    var n = String(i).padStart(2,'0');
+    el('nNum').textContent = n;
+    el('nTitle').textContent = s.title;
+    el('nWhy').textContent = s.why;
+    el('scNow').textContent = i+1;
+
+    // rail state
+    Array.prototype.forEach.call(rail.children,function(b,idx){
+      b.className = idx<i ? 'done' : (idx===i ? 'here' : '');
+    });
+
+    el('prev').disabled = (i===0);
+    el('next').disabled = (i===STEPS.length-1);
+
+    if(s.packet) movePacket(s.packet); else packet.classList.remove('show');
+  }
+
+  function go(n){ i = Math.max(0, Math.min(STEPS.length-1, n)); render(); }
+  function next(){ if(i<STEPS.length-1) go(i+1); else stopAuto(); }
+  function prev(){ go(i-1); }
+
+  function startAuto(){
+    el('auto').setAttribute('aria-pressed','true');
+    autoTimer = setInterval(function(){
+      if(i>=STEPS.length-1){ stopAuto(); return; }
+      next();
+    }, 3200);
+  }
+  function stopAuto(){
+    el('auto').setAttribute('aria-pressed','false');
+    if(autoTimer){ clearInterval(autoTimer); autoTimer=null; }
+  }
+  function toggleAuto(){ autoTimer ? stopAuto() : startAuto(); }
+
+  el('next').addEventListener('click',function(){ stopAuto(); next(); });
+  el('prev').addEventListener('click',function(){ stopAuto(); prev(); });
+  el('auto').addEventListener('click',toggleAuto);
+  el('restart').addEventListener('click',function(){ stopAuto(); go(0); });
+  document.addEventListener('keydown',function(e){
+    if(e.key==='ArrowRight'){ stopAuto(); next(); }
+    else if(e.key==='ArrowLeft'){ stopAuto(); prev(); }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
