@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vault + AWS Athena key rotation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0e0e11; --panel:#17171c; --panel2:#1f1f26;
+    --line:#2c2c34; --line-soft:#232329;
+    --ink:#f5f5f4; --muted:#a1a1aa; --faint:#71717a;
+    --gold:#ffcf25; --gold-dim:#8a7220;
+    --ok:#5ed69a; --warn:#f0864f; --stop:#ef6b6b;
+    --sans:"IBM Plex Sans",system-ui,-apple-system,sans-serif;
+    --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--sans);
+    -webkit-font-smoothing:antialiased; overflow:hidden;
+  }
+  .deck{height:100vh;width:100vw;position:relative}
+  .slide{
+    position:absolute; inset:0; opacity:0; visibility:hidden;
+    display:flex; flex-direction:column; justify-content:center;
+    padding:6vh 7vw; transition:opacity .28s ease;
+    overflow-y:auto;
+  }
+  .slide.active{opacity:1;visibility:visible}
+  @media (prefers-reduced-motion:reduce){.slide{transition:none}}
+
+  h2{font-size:clamp(24px,3.4vw,42px);font-weight:700;line-height:1.08;letter-spacing:-.02em;max-width:20ch}
+  h3{font-size:clamp(15px,1.5vw,19px);font-weight:600;color:var(--ink)}
+  p,li{font-size:clamp(14px,1.35vw,18px);line-height:1.55;color:var(--muted);max-width:74ch}
+  strong{color:var(--ink);font-weight:600}
+  .lede{color:var(--ink);font-size:clamp(16px,1.6vw,21px);max-width:60ch}
+  .kicker{font-family:var(--mono);font-size:13px;color:var(--gold);letter-spacing:.02em;margin-bottom:18px}
+  .stack>*+*{margin-top:16px}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:38px;align-items:start}
+  .cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+  code{font-family:var(--mono);font-size:.88em;color:var(--gold);background:var(--panel2);padding:2px 6px;border-radius:4px;border:1px solid var(--line-soft)}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px 24px}
+  .card h3{margin-bottom:8px}
+  .card.ok{border-left:3px solid var(--ok)}
+  .card.stop{border-left:3px solid var(--stop)}
+  .card.gold{border-left:3px solid var(--gold)}
+  .tag{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:12px;padding:4px 9px;border-radius:999px;border:1px solid var(--line)}
+  .tag.native{color:var(--ok);border-color:#2f5a44}
+  .tag.reset{color:var(--stop);border-color:#5a3030}
+  .tag.plan{color:var(--gold);border-color:var(--gold-dim)}
+
+  ul.clean{list-style:none;padding:0}
+  ul.clean li{position:relative;padding-left:22px;margin-top:11px}
+  ul.clean li::before{content:"";position:absolute;left:2px;top:.62em;width:7px;height:7px;background:var(--gold);border-radius:2px}
+  ol.steps{counter-reset:s;list-style:none}
+  ol.steps li{counter-increment:s;position:relative;padding-left:44px;margin-top:16px}
+  ol.steps li::before{content:counter(s);position:absolute;left:0;top:-2px;width:28px;height:28px;display:grid;place-items:center;font-family:var(--mono);font-size:13px;color:var(--gold);border:1px solid var(--gold-dim);border-radius:7px}
+
+  /* title */
+  #s-title{justify-content:space-between}
+  .title-main{display:flex;flex-direction:column;justify-content:center;flex:1}
+  .vault-mark{width:min(340px,42vw);height:auto;margin-bottom:40px}
+  .title-main h1{font-size:clamp(30px,5vw,62px);font-weight:700;letter-spacing:-.03em;line-height:1.02;max-width:16ch}
+  .title-main .sub{color:var(--muted);font-size:clamp(15px,1.7vw,20px);margin-top:20px;max-width:52ch}
+  .title-meta{display:flex;gap:10px;flex-wrap:wrap;margin-top:34px}
+  .meta-chip{font-family:var(--mono);font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:7px 12px}
+  .meta-chip b{color:var(--gold);font-weight:500}
+
+  /* footer chrome */
+  .foot{position:absolute;left:7vw;right:7vw;bottom:3.2vh;display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line-soft);padding-top:12px}
+  .foot .brand{display:flex;align-items:center;gap:9px;color:var(--faint);font-family:var(--mono);font-size:12px}
+  .foot svg{width:15px;height:15px;fill:var(--faint)}
+  .foot .count{font-family:var(--mono);font-size:12px;color:var(--faint)}
+  .foot .count b{color:var(--gold);font-weight:500}
+
+  /* nav */
+  .nav{position:absolute;bottom:2.6vh;right:7vw;display:flex;gap:8px;z-index:10}
+  .nav button{width:34px;height:34px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:7px;cursor:pointer;font-size:15px;transition:border-color .15s,background .15s}
+  .nav button:hover{border-color:var(--gold-dim);background:var(--panel2)}
+  .nav button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+  /* rotation timeline svg wrap */
+  .figure{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:20px 22px}
+  .figure figcaption{color:var(--faint);font-size:13px;margin-top:12px;font-family:var(--mono)}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:14px}
+  .legend span{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+  .sw{width:14px;height:14px;border-radius:3px;display:inline-block}
+
+  /* arch diagram */
+  .arch{display:grid;grid-template-columns:1fr;gap:14px}
+  .arch-row{display:flex;align-items:stretch;gap:14px;flex-wrap:wrap}
+  .node{flex:1;min-width:160px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
+  .node .n-t{font-weight:600;font-size:14px}
+  .node .n-d{color:var(--faint);font-size:12.5px;margin-top:4px;font-family:var(--mono)}
+  .node.master{border-color:var(--gold-dim)}
+  .flowlabel{font-family:var(--mono);font-size:11.5px;color:var(--faint);align-self:center;padding:0 2px}
+
+  .two-col-list{columns:2;column-gap:38px}
+  .two-col-list li{break-inside:avoid}
+  @media(max-width:820px){.cols,.cols3{grid-template-columns:1fr}.two-col-list{columns:1}}
+
+  /* ---------------- interactive sandbox ---------------- */
+  #s-sandbox{padding:3.4vh 4vw 8vh;justify-content:flex-start}
+  .sb-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:14px}
+  .sb-head h2{font-size:clamp(20px,2.4vw,30px);max-width:none}
+  .sb-day{font-family:var(--mono);font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:6px 12px}
+  .sb-day b{color:var(--gold);font-weight:600}
+
+  /* pipeline strip */
+  .pipe{display:flex;align-items:stretch;gap:0;flex-wrap:nowrap;margin-bottom:16px;overflow-x:auto}
+  .pnode{flex:1 1 0;min-width:150px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px 13px;position:relative}
+  .pnode .pn-t{font-size:11px;font-family:var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;gap:6px}
+  .pnode .pn-v{font-size:13px;color:var(--ink);margin-top:6px;font-weight:500;line-height:1.35}
+  .pnode .pn-s{font-size:11.5px;color:var(--muted);margin-top:3px;font-family:var(--mono)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);display:inline-block;flex:none}
+  .dot.on{background:var(--ok)}
+  .dot.warn{background:var(--warn)}
+  .dot.off{background:var(--stop)}
+  .parrow{align-self:center;color:var(--faint);font-family:var(--mono);font-size:16px;padding:0 8px;flex:none}
+  @media(max-width:900px){.parrow{display:none}.pipe{flex-wrap:wrap;gap:8px}.pnode{min-width:46%}}
+
+  /* control bar */
+  .sb-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin-bottom:16px}
+  .sb-controls .grp{display:flex;align-items:center;gap:8px}
+  .sb-controls .sep{width:1px;height:26px;background:var(--line);margin:0 3px}
+  .btn{font-family:var(--sans);font-size:13px;font-weight:500;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px 13px;cursor:pointer;transition:border-color .15s,background .15s}
+  .btn:hover{border-color:var(--gold-dim);background:#232329}
+  .btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .btn.primary{background:var(--gold);color:#0e0e11;border-color:var(--gold);font-weight:600}
+  .btn.primary:hover{background:#ffd949}
+  .btn.ghost{color:var(--muted)}
+  .ctl-label{font-family:var(--mono);font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.04em}
+  .seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+  .seg button{font-family:var(--mono);font-size:12px;color:var(--muted);background:transparent;border:0;padding:7px 12px;cursor:pointer}
+  .seg button.sel{background:var(--gold);color:#0e0e11;font-weight:600}
+  .switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .switch .track{width:38px;height:22px;border-radius:999px;background:#3a3a42;position:relative;transition:background .15s}
+  .switch .track::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#0e0e11;transition:left .15s}
+  .switch.on .track{background:var(--ok)}
+  .switch.on .track::after{left:18px}
+  .switch .lbl{font-size:12.5px;color:var(--muted)}
+
+  /* panels */
+  .sb-grid{display:grid;grid-template-columns:1.05fr 1fr 1fr;gap:14px}
+  @media(max-width:980px){.sb-grid{grid-template-columns:1fr}}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 15px;min-height:210px}
+  .panel h4{font-size:12px;font-family:var(--mono);color:var(--faint);text-transform:uppercase;letter-spacing:.05em;font-weight:600;margin-bottom:11px;display:flex;align-items:center;justify-content:space-between}
+  .panel h4 .sub{color:var(--muted);text-transform:none;letter-spacing:0}
+
+  /* IAM keys */
+  .keyrow{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:8px;background:var(--panel2)}
+  .keyrow.current{border-color:var(--gold-dim)}
+  .keyrow .kb{width:26px;height:26px;border-radius:6px;display:grid;place-items:center;font-family:var(--mono);font-size:13px;font-weight:600;color:#0e0e11;background:var(--gold);flex:none}
+  .keyrow .kmeta{flex:1;min-width:0}
+  .keyrow .kid{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
+  .keyrow .kage{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:2px}
+  .keyrow .kbadge{font-family:var(--mono);font-size:10px;color:var(--gold);border:1px solid var(--gold-dim);border-radius:999px;padding:2px 7px;flex:none}
+  .empty{font-family:var(--mono);font-size:12.5px;color:var(--faint);padding:14px 4px}
+  .limit{font-family:var(--mono);font-size:11px;color:var(--faint);margin-top:6px}
+
+  /* file + app */
+  .filebox{font-family:var(--mono);font-size:12px;line-height:1.7;color:var(--muted);background:var(--panel2);border:1px solid var(--line-soft);border-radius:8px;padding:11px 12px}
+  .filebox .fk{color:var(--gold)}
+  .appmem{margin-top:12px;font-family:var(--mono);font-size:12.5px;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
+  .appmem.sync{border-color:#2f5a44;color:var(--ok)}
+  .appmem.drift{border-color:#5a3030;color:var(--stop)}
+  .appmem b{font-weight:600}
+  .qresult{margin-top:12px;font-size:13px;padding:11px 12px;border-radius:8px;border:1px solid var(--line);font-family:var(--mono);line-height:1.45}
+  .qresult.ok{border-color:#2f5a44;color:var(--ok);background:rgba(94,214,154,.05)}
+  .qresult.fail{border-color:#5a3030;color:var(--stop);background:rgba(239,107,107,.05)}
+  .qresult.idle{color:var(--faint)}
+
+  /* audit */
+  .audit{list-style:none;max-height:230px;overflow-y:auto;padding-right:4px}
+  .audit li{font-family:var(--mono);font-size:11.5px;line-height:1.4;color:var(--muted);padding:6px 0;border-bottom:1px solid var(--line-soft);display:flex;gap:9px}
+  .audit li .ad{color:var(--gold);flex:none;font-weight:500}
+  .audit li.evt-del .ax{color:var(--stop)}
+  .audit li.evt-new .ax{color:var(--ok)}
+  .audit .empty{border:0}
+
+  .sb-hint{font-family:var(--mono);font-size:11.5px;color:var(--faint);margin-top:14px;line-height:1.5}
+
+  /* ---- WIF handshake flow ---- */
+  .wif-lanes{display:grid;grid-template-columns:1fr 54px 1fr}
+  .lane-head{font-family:var(--mono);font-size:12px;letter-spacing:.03em;padding:7px 12px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+  .lane-head.vault{grid-column:1;border-color:var(--gold-dim);color:var(--gold)}
+  .lane-head.aws{grid-column:3}
+  .wif-row{display:grid;grid-template-columns:1fr 54px 1fr;align-items:center;margin-top:9px}
+  .wbox{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px 13px}
+  .wbox.v{grid-column:1}.wbox.a{grid-column:3}
+  .wbox .wt{font-weight:600;font-size:13px;color:var(--ink)}
+  .wbox .ws{font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px;line-height:1.4}
+  .wrail{grid-column:2;display:flex;flex-direction:column;align-items:center;gap:3px}
+  .wnum{width:26px;height:26px;border-radius:50%;border:1px solid var(--gold-dim);color:var(--gold);font-family:var(--mono);font-size:12px;display:grid;place-items:center;background:var(--bg);flex:none}
+  .wdir{font-size:15px;color:var(--faint);line-height:1}
+  .wif-note{font-family:var(--mono);font-size:11.5px;color:var(--faint);margin-top:12px;line-height:1.55;max-width:none}
+  @media(max-width:820px){.wif-lanes,.wif-row{grid-template-columns:1fr 40px 1fr}}
+
+  /* ---- WIF worked example ---- */
+  .ex-grid{display:grid;grid-template-columns:1fr 46px 1fr;align-items:stretch;margin-top:16px}
+  .ex-col{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 15px}
+  .ex-col.vault{border-color:var(--gold-dim)}
+  .ex-col h4{font-family:var(--mono);font-size:12px;letter-spacing:.04em;color:var(--faint);margin-bottom:11px}
+  .ex-col.vault h4{color:var(--gold)}
+  .ex-mid{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--faint);font-family:var(--mono);font-size:10px;text-align:center}
+  .ex-mid .ar{font-size:20px;line-height:1;color:var(--muted)}
+  .ex-lbl{font-family:var(--mono);font-size:11px;color:var(--faint);margin-bottom:5px}
+  .code{font-family:var(--mono);font-size:11.5px;line-height:1.6;color:var(--muted);background:var(--panel2);border:1px solid var(--line-soft);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre}
+  .code .g{color:var(--gold)}
+  .code .f{color:var(--faint)}
+  .ex-result{margin-top:14px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--ok);border-radius:9px;padding:12px 15px;font-size:13.5px;color:var(--ink);line-height:1.5}
+  .ex-result b{color:var(--ok)}
+  @media(max-width:820px){.ex-grid{grid-template-columns:1fr}.ex-mid{flex-direction:row;padding:8px 0}.ex-mid .ar{transform:rotate(90deg)}}
+
+  /* ---- tabs ---- */
+  .tabs{display:flex;gap:4px;margin-top:22px;border-bottom:1px solid var(--line)}
+  .tab-btn{font-family:var(--sans);font-size:14.5px;font-weight:500;color:var(--muted);background:transparent;border:0;border-bottom:2px solid transparent;padding:9px 18px;cursor:pointer;margin-bottom:-1px;transition:color .15s,border-color .15s}
+  .tab-btn:hover{color:var(--ink)}
+  .tab-btn.sel{color:var(--gold);border-bottom-color:var(--gold)}
+  .tab-btn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+  .tab-panel{display:none;margin-top:24px}
+  .tab-panel.sel{display:block}
+</style>
+</head>
+<body>
+<div class="deck" id="deck">
+
+  <!-- 1 TITLE -->
+  <section class="slide" id="s-title">
+    <svg class="vault-mark" viewBox="16.55 0 163.61 72" xmlns="http://www.w3.org/2000/svg" aria-label="Vault"><path d="m16.55 10.39 26.46 51.5 26.65-51.5zm22.34 20.44h-4.22v-4.21h4.22zm0-6.32h-4.22v-4.22h4.22zm6.32 12.65h-4.22v-4.22h4.22zm0-6.32h-4.22v-4.21h4.22zm0-6.32h-4.22V20.3h4.22zm6.29 6.32h-4.22v-4.21h4.22zm-4.22-6.32V20.3h4.22v4.22z" style="fill:#ffcf25;stroke-width:0"></path><path d="m94.16 50.99-8.2-28h5.4l6.5 23.4h1.4l6.6-23.4h5.1l-8.2 28zm23.5.3c-4.1 0-6.7-2.2-6.7-5.8 0-4.2 3-5.6 6.6-6.4l6.1-1.4v-.4c0-2.1-1.4-3.4-3.5-3.4s-3.5 1.2-3.9 3.1l-4.4-.5c.7-3.8 3.9-6.2 8.5-6.2 5 0 8.3 3.2 8.3 7.8v8.4c0 .5.1.7.5.7h1.1v3.9h-3c-1.9 0-2.8-.6-2.8-2.2q0-.75.3-1.8l-.4-.2c-1.5 3-3.7 4.4-6.7 4.4m-1.8-6.2c0 1.6 1.2 2.6 3 2.6 2.8 0 4.7-2 4.7-5.2v-1.6l-4.5 1.1c-2.2.6-3.2 1.3-3.2 3.1m30.9-3.3v-11.2h5v20.4h-4.9v-.8c0-1 .1-1.8.3-3.2l-.4-.2c-1.2 3-3.2 4.7-6.6 4.7-4.4 0-6.8-2.8-6.8-7.5v-13.4h5v12.8c0 2.7 1.2 4 3.7 4 2.7.1 4.7-2 4.7-5.6m15.7-19.6v23.9c0 .8.3 1 .8 1h2.4v3.9h-4.7c-2.4 0-3.6-1.3-3.6-3.7v-21.1h-3v-4zm13.3 28.8c-3.9 0-5.6-1.6-5.6-5.1v-11.3h-3.6v-4h3.6v-5.2h5v5.2h5v4h-5v10.6c0 1.3.5 1.8 1.5 1.8h3.5v4z" style="stroke-width:0;fill:#fff"></path></svg>
+    <div class="title-main">
+      <h1>Managed AWS access keys for Vault-unaware Athena apps</h1>
+      <p class="sub">Federated auth, cross-account static roles, and overlapping two-key rotation on Vault Enterprise.</p>
+      <div class="title-meta">
+        <span class="meta-chip">Target <b>Vault Enterprise 2.0.4</b></span>
+        <span class="meta-chip">Platform <b>EKS (self-managed)</b></span>
+        <span class="meta-chip">Engine <b>AWS secrets engine</b></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 USE CASE -->
+  <section class="slide">
+    <p class="kicker">The problem</p>
+    <h2>On-prem apps need AWS keys they never have to think about</h2>
+    <div class="cols" style="margin-top:30px">
+      <div class="stack">
+        <p>On-prem applications query <strong>AWS Athena</strong> with long-lived IAM user access keys. The apps are <strong>Vault-unaware</strong>: they read an AWS credentials file at startup and nothing more.</p>
+        <p>A <strong>Vault Agent</strong> on the host authenticates with <strong>AppRole</strong>, pulls the current keys, and renders them to that file.</p>
+        <p>The goal is automatic key rotation on a roughly <strong>90-day</strong> schedule with no change to the application and no outage.</p>
+      </div>
+      <div class="card gold stack">
+        <h3>What good looks like</h3>
+        <ul class="clean">
+          <li>Keys rotate on schedule without a human in the loop</li>
+          <li>Never more than two active keys per user (AWS limit)</li>
+          <li>A new key is live before the old one is removed</li>
+          <li>The running app keeps working across every rotation</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 ARCHITECTURE -->
+  <section class="slide">
+    <p class="kicker">Target architecture</p>
+    <h2>One federated identity, many member accounts</h2>
+    <div class="arch" style="margin-top:26px">
+      <div class="arch-row">
+        <div class="node master"><div class="n-t">Master account identity</div><div class="n-d">config/root via plugin WIF · OIDC to sts:AssumeRole · no stored root key</div></div>
+        <span class="flowlabel">assumes into &rarr;</span>
+        <div class="node"><div class="n-t">Member account A · mount aws-acct-a/</div><div class="n-d">static role &rarr; IAM user (Athena)</div></div>
+      </div>
+      <div class="arch-row" style="justify-content:flex-end">
+        <div class="node"><div class="n-t">Member account B · mount aws-acct-b/</div><div class="n-d">static role &rarr; IAM user (Athena)</div></div>
+        <div class="node"><div class="n-t">Member account C · mount aws-acct-c/</div><div class="n-d">static role &rarr; IAM user (Athena)</div></div>
+      </div>
+      <div class="arch-row">
+        <div class="node"><div class="n-t">On-prem host · Vault Agent + AppRole</div><div class="n-d">template renders ~/.aws/credentials, signals app on change</div></div>
+        <span class="flowlabel">file read at startup &rarr;</span>
+        <div class="node"><div class="n-t">Vault-unaware app</div><div class="n-d">reads credentials file · queries Athena</div></div>
+      </div>
+    </div>
+    <p style="margin-top:22px">IAM users carry a <strong>permissions boundary</strong> and required <strong>governance tags</strong>, set at creation by Terraform. Each account gets its own mount for isolated policy, audit scope, and blast radius.</p>
+  </section>
+
+  <!-- 4 Q1 -->
+  <section class="slide">
+    <p class="kicker">Question 1 · user lifecycle</p>
+    <h2>Static roles adopt a user; they do not create one</h2>
+    <div class="cols" style="margin-top:28px">
+      <div class="stack">
+        <p>A static role is a <strong>1-to-1 mapping</strong> to an IAM user that already exists. Vault adopts that user and rotates its keys. It does not create the user, and deleting the role leaves the user in place for you to clean up.</p>
+        <p>So Vault never applies the permissions boundary or the tags. <strong>Terraform</strong> creates the user with both, then you onboard it as a static role.</p>
+      </div>
+      <div class="stack">
+        <div class="card ok"><h3>Static role · your fit</h3><p style="margin-top:6px">Long-lived user, Vault-managed keys, boundary and tags owned by IaC.</p></div>
+        <div class="card"><h3>Dynamic <code>iam_user</code> · not this</h3><p style="margin-top:6px">Creates ephemeral leased users and can set a boundary, but that breaks the long-lived, two-key model you need.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 Q2a rotation -->
+  <section class="slide">
+    <p class="kicker">Question 2 · rotation mechanics <span class="tag native" style="margin-left:8px">native</span></p>
+    <h2>The two-key overlap is how the engine already works</h2>
+    <div class="cols" style="margin-top:24px;grid-template-columns:1fr 1.1fr">
+      <div>
+        <ol class="steps">
+          <li><strong>Zero keys.</strong> Vault creates one.</li>
+          <li><strong>One key, period expires.</strong> Vault creates a second and leaves the first valid. The overlap starts here.</li>
+          <li><strong>Two keys, period expires.</strong> Vault deletes the oldest and creates a new one.</li>
+        </ol>
+        <p style="margin-top:20px">A key lives until the rotation <em>after</em> the one that replaced it, so its real maximum age is <code>2 &times; rotation_period</code>. For a 90-day cap, set <code>rotation_period=45d</code>.</p>
+      </div>
+      <figure class="figure">
+        <svg viewBox="0 0 520 210" width="100%" role="img" aria-label="Rotation cadence with a 60 day period">
+          <line x1="40" y1="170" x2="500" y2="170" stroke="#3a3a42" stroke-width="1"/>
+          <g font-family="IBM Plex Mono, monospace" font-size="11" fill="#71717a" text-anchor="middle">
+            <line x1="40" y1="166" x2="40" y2="174" stroke="#3a3a42"/><text x="40" y="190">D0</text>
+            <line x1="132" y1="166" x2="132" y2="174" stroke="#3a3a42"/><text x="132" y="190">D60</text>
+            <line x1="224" y1="166" x2="224" y2="174" stroke="#3a3a42"/><text x="224" y="190">D120</text>
+            <line x1="316" y1="166" x2="316" y2="174" stroke="#3a3a42"/><text x="316" y="190">D180</text>
+            <line x1="408" y1="166" x2="408" y2="174" stroke="#3a3a42"/><text x="408" y="190">D240</text>
+          </g>
+          <rect x="132" y="24" width="92" height="128" fill="#ffcf25" opacity="0.06"/>
+          <rect x="224" y="24" width="92" height="128" fill="#ffcf25" opacity="0.06"/>
+          <g font-family="IBM Plex Mono, monospace" font-size="12" fill="#0e0e11" text-anchor="middle">
+            <rect x="40" y="34" width="184" height="26" rx="5" fill="#ffcf25"/><text x="132" y="51">Key A</text>
+            <rect x="132" y="72" width="184" height="26" rx="5" fill="#ffcf25"/><text x="224" y="89">Key B</text>
+            <rect x="224" y="110" width="184" height="26" rx="5" fill="#ffcf25"/><text x="316" y="127">Key C</text>
+          </g>
+        </svg>
+        <div class="legend">
+          <span><i class="sw" style="background:#ffcf25"></i>active key</span>
+          <span><i class="sw" style="background:#3a2f12"></i>two keys overlapping</span>
+        </div>
+        <figcaption>period 60d &rarr; each key lives 120d, always &le; 2 active</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 6 Q2b the reset -->
+  <section class="slide">
+    <p class="kicker">Question 2 · the honest caveat <span class="tag reset" style="margin-left:8px">expectation reset</span></p>
+    <h2>Overlap alone does not give you zero disruption</h2>
+    <div class="cols" style="margin-top:24px">
+      <div class="stack">
+        <p>Overlap only protects the app if the app <strong>starts using the newer key before Vault deletes the old one</strong>.</p>
+        <p>Your app reads the file once at startup and is Vault-unaware. A long-running process keeps the old key in memory and <strong>fails on its next Athena call when that key is deleted</strong> at day 120. The Agent re-renders the file, but the app will not re-read it on its own.</p>
+        <p class="lede" style="color:var(--stop)">The rendered file does not deliver zero disruption. The reload path does.</p>
+      </div>
+      <div class="card stop stack">
+        <h3>To actually reach zero disruption</h3>
+        <ul class="clean">
+          <li>Agent template <code>exec</code> or signal reloads or restarts the app on file change, so it adopts the new key inside the overlap window</li>
+          <li>Or the app restart cadence stays shorter than the overlap window</li>
+        </ul>
+        <p style="margin-top:14px;font-size:14px">This is the one design point to agree with the app owners before build.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 Q3 cross account -->
+  <section class="slide">
+    <p class="kicker">Question 3 · cross-account model</p>
+    <h2>Federate once, assume into each account</h2>
+    <div class="stack" style="margin-top:16px">
+      <p style="max-width:82ch">The central identity authenticates at <code>config/root</code> with <strong>plugin WIF</strong>: an OIDC token to <code>sts:AssumeRole</code>, no stored root key. The design choice is where you put the cross-account assume. <strong style="color:var(--gold)">Gold</strong> marks that spot in each shape below.</p>
+    </div>
+    <div class="cols" style="margin-top:18px;align-items:stretch">
+
+      <figure class="figure" style="border-left:3px solid var(--ok)">
+        <h3 style="display:flex;align-items:center;gap:10px;margin-bottom:12px">Mount per member account <span class="tag native">recommended</span></h3>
+        <svg viewBox="0 0 300 210" style="width:100%;max-width:360px;display:block;margin:0 auto" role="img" aria-label="Vault topology: one AWS secrets mount per member account, assume configured at each mount">
+          <rect x="40" y="6" width="220" height="30" rx="6" fill="#1f1f26" stroke="#2c2c34"/>
+          <text x="150" y="25" text-anchor="middle" font-family="IBM Plex Sans,sans-serif" font-size="11" fill="#f5f5f4">Federated identity ·<tspan fill="#ffcf25"> WIF</tspan></text>
+          <g stroke="#3a3a42" stroke-width="1" fill="none">
+            <path d="M150 36 L54 74"/><path d="M150 36 L150 74"/><path d="M150 36 L246 74"/>
+          </g>
+          <g font-family="IBM Plex Mono,monospace">
+            <rect x="14" y="74" width="80" height="40" rx="6" fill="#1f1f26" stroke="#8a7220"/>
+            <text x="54" y="90" text-anchor="middle" font-size="10.5" fill="#ffcf25">aws-acct-a/</text>
+            <text x="54" y="104" text-anchor="middle" font-size="8.5" fill="#71717a">WIF &rarr; acct A</text>
+            <rect x="110" y="74" width="80" height="40" rx="6" fill="#1f1f26" stroke="#8a7220"/>
+            <text x="150" y="90" text-anchor="middle" font-size="10.5" fill="#ffcf25">aws-acct-b/</text>
+            <text x="150" y="104" text-anchor="middle" font-size="8.5" fill="#71717a">WIF &rarr; acct B</text>
+            <rect x="206" y="74" width="80" height="40" rx="6" fill="#1f1f26" stroke="#8a7220"/>
+            <text x="246" y="90" text-anchor="middle" font-size="10.5" fill="#ffcf25">aws-acct-c/</text>
+            <text x="246" y="104" text-anchor="middle" font-size="8.5" fill="#71717a">WIF &rarr; acct C</text>
+          </g>
+          <g stroke="#3a3a42" stroke-width="1" fill="none">
+            <path d="M54 114 L54 158"/><path d="M150 114 L150 158"/><path d="M246 114 L246 158"/>
+          </g>
+          <g font-family="IBM Plex Mono,monospace" font-size="8" fill="#71717a">
+            <text x="60" y="139">athena</text><text x="156" y="139">athena</text><text x="252" y="139">athena</text>
+          </g>
+          <g font-family="IBM Plex Sans,sans-serif">
+            <rect x="14" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="54" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user a</text>
+            <text x="54" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct A</text>
+            <rect x="110" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="150" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user b</text>
+            <text x="150" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct B</text>
+            <rect x="206" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="246" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user c</text>
+            <text x="246" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct C</text>
+          </g>
+        </svg>
+        <figcaption style="margin-top:12px;font-family:var(--sans);color:var(--muted);line-height:1.5">The assume sits at each mount's <code>config/root</code>. One mount is the account boundary, so policy, audit scope, and blast radius stay isolated per account. More mounts to run, which Terraform handles.</figcaption>
+      </figure>
+
+      <figure class="figure">
+        <h3 style="margin-bottom:12px">Single mount, per-role assume</h3>
+        <svg viewBox="0 0 300 210" style="width:100%;max-width:360px;display:block;margin:0 auto" role="img" aria-label="Vault topology: one AWS secrets mount holding many static roles, assume configured at each role">
+          <rect x="40" y="6" width="220" height="30" rx="6" fill="#1f1f26" stroke="#2c2c34"/>
+          <text x="150" y="25" text-anchor="middle" font-family="IBM Plex Sans,sans-serif" font-size="11" fill="#f5f5f4">Federated identity ·<tspan fill="#ffcf25"> WIF</tspan></text>
+          <path d="M150 36 L150 60" stroke="#3a3a42" stroke-width="1" fill="none"/>
+          <rect x="30" y="60" width="240" height="60" rx="6" fill="#1f1f26" stroke="#2c2c34"/>
+          <text x="42" y="77" font-family="IBM Plex Mono,monospace" font-size="10" fill="#a1a1aa">aws/  ·  one mount</text>
+          <g font-family="IBM Plex Mono,monospace">
+            <rect x="42" y="86" width="66" height="24" rx="5" fill="#17171c" stroke="#8a7220"/>
+            <text x="75" y="102" text-anchor="middle" font-size="9" fill="#ffcf25">athena-a</text>
+            <rect x="117" y="86" width="66" height="24" rx="5" fill="#17171c" stroke="#8a7220"/>
+            <text x="150" y="102" text-anchor="middle" font-size="9" fill="#ffcf25">athena-b</text>
+            <rect x="192" y="86" width="66" height="24" rx="5" fill="#17171c" stroke="#8a7220"/>
+            <text x="225" y="102" text-anchor="middle" font-size="9" fill="#ffcf25">athena-c</text>
+          </g>
+          <g stroke="#3a3a42" stroke-width="1" fill="none">
+            <path d="M75 120 L54 158"/><path d="M150 120 L150 158"/><path d="M225 120 L246 158"/>
+          </g>
+          <g font-family="IBM Plex Mono,monospace" font-size="8" fill="#71717a" text-anchor="middle">
+            <text x="40" y="142">assume A</text><text x="168" y="140">assume B</text><text x="260" y="142">assume C</text>
+          </g>
+          <g font-family="IBM Plex Sans,sans-serif">
+            <rect x="14" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="54" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user a</text>
+            <text x="54" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct A</text>
+            <rect x="110" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="150" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user b</text>
+            <text x="150" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct B</text>
+            <rect x="206" y="158" width="80" height="42" rx="6" fill="#17171c" stroke="#2c2c34"/>
+            <text x="246" y="176" text-anchor="middle" font-size="10.5" fill="#f5f5f4">IAM user c</text>
+            <text x="246" y="190" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="8.5" fill="#71717a">acct C</text>
+          </g>
+        </svg>
+        <figcaption style="margin-top:12px;font-family:var(--sans);color:var(--muted);line-height:1.5">The assume sits on each static role inside one shared mount. Fewer mounts and a single policy surface, with coarser isolation. It holds up at small scale and separates less cleanly as accounts grow.</figcaption>
+      </figure>
+
+    </div>
+  </section>
+
+  <!-- 8 WIF process -->
+  <section class="slide">
+    <p class="kicker">Mount per member account · authentication</p>
+    <h2>How Vault proves itself to AWS with no stored key</h2>
+    <p style="margin-top:14px;max-width:86ch">Plugin workload identity federation replaces the root access key. Vault signs a short-lived OIDC token and trades it at STS for temporary credentials. A one-time setup on each account registers an <strong>IAM OIDC provider</strong> that trusts Vault's issuer and a <strong>role</strong> whose trust policy accepts that token.</p>
+
+    <div class="wif-lanes" style="margin-top:20px">
+      <div class="lane-head vault">Vault · secrets engine + identity/oidc</div>
+      <div class="lane-head aws">AWS · member account (STS + IAM)</div>
+    </div>
+
+    <div class="wif-row">
+      <div class="wbox v"><div class="wt">Mint signed OIDC token</div><div class="ws">identity/oidc signs a JWT · claims aud, sub, exp · TTL 1h</div></div>
+      <div class="wrail"><span class="wnum">1</span><span class="wdir">&bull;</span></div>
+    </div>
+    <div class="wif-row">
+      <div class="wrail"><span class="wnum">2</span><span class="wdir">&rarr;</span></div>
+      <div class="wbox a"><div class="wt">AssumeRoleWithWebIdentity</div><div class="ws">Vault calls STS with the JWT and the mount's role_arn</div></div>
+    </div>
+    <div class="wif-row">
+      <div class="wrail"><span class="wnum">3</span><span class="wdir">&#8635;</span></div>
+      <div class="wbox a"><div class="wt">STS validates the token</div><div class="ws">fetches Vault's public JWKS · checks signature, aud, exp against the OIDC provider and role trust</div></div>
+    </div>
+    <div class="wif-row">
+      <div class="wbox v"><div class="wt">Temporary credentials returned</div><div class="ws">access key · secret · session token, short-lived</div></div>
+      <div class="wrail"><span class="wnum">4</span><span class="wdir">&larr;</span></div>
+    </div>
+    <div class="wif-row">
+      <div class="wrail"><span class="wnum">5</span><span class="wdir">&rarr;</span></div>
+      <div class="wbox a"><div class="wt">Manage IAM keys</div><div class="ws">temp creds call iam:CreateAccessKey / DeleteAccessKey on the app user</div></div>
+    </div>
+
+    <p class="wif-note">Vault refreshes the token before it expires, so the credential path never holds a long-lived key. The issuer has to be publicly reachable: STS fetches Vault's discovery document to verify the signature.</p>
+  </section>
+
+  <!-- 9 WIF worked example -->
+  <section class="slide">
+    <p class="kicker">Mount per member account · worked example</p>
+    <h2>One mount, one account, matched by audience</h2>
+
+    <div class="ex-grid">
+      <div class="ex-col vault">
+        <h4>Vault · mount aws-acct-a/</h4>
+        <div class="ex-lbl">config/root (federated, no key)</div>
+<div class="code">vault write aws-acct-a/config/root \
+  identity_token_audience=<span class="g">"vault-aws-secrets"</span> \
+  identity_token_ttl=3600 \
+  role_arn=<span class="g">"arn:aws:iam::111111111111:role/</span>
+<span class="g">           vault-athena-a-secrets-engine"</span></div>
+        <div class="ex-lbl" style="margin-top:11px">token Vault mints (claims)</div>
+<div class="code"><span class="f">{</span>
+  "iss": <span class="g">"https://vault.example.com/v1/identity/oidc"</span>,
+  "aud": <span class="g">"vault-aws-secrets"</span>,
+  "sub": "plugin-identity-aws",
+  "exp": now + 3600
+<span class="f">}</span></div>
+      </div>
+
+      <div class="ex-mid">
+        <span class="ar">&rarr;</span>
+        <span>JWT</span>
+        <span class="ar">&larr;</span>
+        <span>temp<br>creds</span>
+      </div>
+
+      <div class="ex-col">
+        <h4>AWS · account 111111111111</h4>
+        <div class="ex-lbl">IAM OIDC provider</div>
+<div class="code">url        = <span class="g">https://vault.example.com/v1/identity/oidc</span>
+client_id  = <span class="g">vault-aws-secrets</span>
+thumbprint = 9e99&hellip;7280</div>
+        <div class="ex-lbl" style="margin-top:11px">role trust policy (condition)</div>
+<div class="code"><span class="f">"Action":</span>    "sts:AssumeRoleWithWebIdentity",
+<span class="f">"Principal":</span> {"Federated": "&hellip;/oidc-provider/&hellip;"},
+<span class="f">"Condition":</span> {"StringEquals": {
+   "&hellip;/identity/oidc:aud": <span class="g">"vault-aws-secrets"</span> }}</div>
+        <div class="ex-lbl" style="margin-top:11px">what the assumed role may do</div>
+<div class="code">iam:CreateAccessKey · iam:DeleteAccessKey
+  on user <span class="g">athena-app-a</span></div>
+      </div>
+    </div>
+
+    <div class="ex-result">The <b>audience</b> and <b>issuer</b> match on both sides, so STS trusts the token and returns temporary credentials. Static role <code>athena-a</code> uses them to rotate <code>athena-app-a</code>'s keys, and Vault never stores a key of its own.</div>
+  </section>
+
+  <!-- 10 Q4 scale audit -->
+  <section class="slide">
+    <p class="kicker">Question 4 · scale and audit</p>
+    <h2>Keep many mounts governable and every rotation visible</h2>
+    <div class="cols3" style="margin-top:26px">
+      <div class="card"><h3>Spread the load</h3><p style="margin-top:8px">Each static role is its own rotation timer. Stagger periods so rotations do not hit AWS IAM and STS limits together.</p></div>
+      <div class="card"><h3>Reach and refresh</h3><p style="margin-top:8px">WIF tokens refresh hourly. Confirm the EKS pods reach STS and IAM endpoints from the cluster.</p></div>
+      <div class="card"><h3>See every rotation</h3><p style="margin-top:8px">An audit device logs rotations and credential reads. Telemetry exposes rotation metrics for alerting.</p></div>
+      <div class="card"><h3>Recover from failure</h3><p style="margin-top:8px">2.0 rotation policies add retry with exponential backoff and orphan handling for failed rotations.</p></div>
+      <div class="card"><h3>Standardize onboarding</h3><p style="margin-top:8px">Terraform plus a mount and role naming convention per account keeps growth predictable.</p></div>
+      <div class="card gold"><h3>Namespace note</h3><p style="margin-top:8px">On performance-primary clusters, review the 2.0 rotation-manager fix for namespaced local mounts before upgrading.</p></div>
+    </div>
+  </section>
+
+  <!-- 9 delivery -->
+  <section class="slide">
+    <p class="kicker">Credential delivery</p>
+    <h2>The app stays Vault-unaware</h2>
+    <p style="margin-top:14px;max-width:84ch">Two ways the Agent hands keys to a Vault-unaware app. Either way, the app has to pick up the new key inside the overlap window.</p>
+    <div class="tabs">
+      <button class="tab-btn sel" data-tab="tmpl">Template file</button>
+      <button class="tab-btn" data-tab="proc">Process supervisor</button>
+    </div>
+
+    <div class="tab-panel sel" data-tab="tmpl">
+      <div class="cols">
+        <div class="stack">
+          <p>On the on-prem host, <strong>Vault Agent</strong> logs in with <strong>AppRole</strong> and manages its own token. A template renders the current key pair into a file in <strong>AWS credentials format</strong>.</p>
+          <p>The app reads that file exactly as it does today. Nothing in the app knows Vault exists.</p>
+          <p>To carry rotation through safely, the template's change trigger reloads or restarts the app during the overlap window.</p>
+        </div>
+        <div class="figure">
+<pre style="margin:0;font-family:var(--mono);font-size:13px;color:var(--muted);line-height:1.7;overflow-x:auto"><span style="color:var(--faint)"># agent template</span>
+template {
+  destination = <span style="color:var(--gold)">"/etc/app/aws.creds"</span>
+  contents    = <span style="color:var(--gold)">"[default]\n..."</span>
+  exec { command = <span style="color:var(--gold)">"systemctl reload app"</span> }
+}</pre>
+          <p style="font-size:13px;color:var(--faint);margin-top:12px;font-family:var(--mono)">reload on change = new key adopted before old key deleted</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-panel" data-tab="proc">
+      <div class="cols">
+        <div class="stack">
+          <p>Agent runs the application as its own <strong>child process</strong> and injects the keys as <strong>environment variables</strong>. No credentials file, and the app still knows nothing about Vault.</p>
+          <p><code>env_template</code> blocks map the static-role read to variables the app already expects. One <code>exec</code> block names the command. Agent waits for the first render, then starts the app.</p>
+          <p>With <code>restart_on_secret_changes = "always"</code>, the default, a rotation makes Agent restart the app. The overlap means the new key is already live, so the relaunch lands cleanly.</p>
+        </div>
+        <div class="figure">
+<pre style="margin:0;font-family:var(--mono);font-size:12px;color:var(--muted);line-height:1.7;overflow-x:auto"><span style="color:var(--faint)"># agent process supervisor</span>
+env_template "AWS_ACCESS_KEY_ID" {
+  contents = "{{ with secret <span style="color:var(--gold)">\"aws-acct-a/static-creds/athena-a\"</span> }}{{ .Data.access_key }}{{ end }}"
+}
+env_template "AWS_SECRET_ACCESS_KEY" { &hellip; }
+
+exec {
+  command                   = <span style="color:var(--gold)">["/opt/athena-app"]</span>
+  restart_on_secret_changes = <span style="color:var(--gold)">"always"</span>
+  restart_stop_signal       = "SIGTERM"
+}</pre>
+          <p style="font-size:13px;color:var(--faint);margin-top:12px;font-family:var(--mono)">restart on change = app relaunches with the new key · SIGTERM, then SIGKILL after 30s</p>
+        </div>
+      </div>
+      <p style="font-family:var(--mono);font-size:12px;color:var(--faint);margin-top:14px;line-height:1.55">One delivery mode per Agent: process supervisor does not mix with file <code>template</code> entries. For workloads that run inside the EKS cluster, prefer the Vault Secrets Operator or the Agent sidecar injector.</p>
+    </div>
+  </section>
+
+  <!-- 10 demo overview -->
+  <section class="slide">
+    <p class="kicker">Live demo <span class="tag plan" style="margin-left:8px">on EKS</span></p>
+    <h2>What we will show, end to end</h2>
+    <div class="cols" style="margin-top:24px">
+      <ul class="clean" style="align-self:start">
+        <li>Federated auth: <code>config/root</code> with WIF, no stored root key</li>
+        <li>Per-account mount and a static role bound to an existing IAM user</li>
+        <li>A rotation that creates the second key while the first stays live</li>
+        <li>A later rotation that deletes the oldest and keeps two active</li>
+        <li>Cross-account assume into a member account</li>
+        <li>Agent and AppRole rendering the credentials file, then reloading the app</li>
+      </ul>
+      <div class="card gold stack">
+        <h3>Two ways to run it</h3>
+        <p>The next slide is a <strong>driveable model</strong> of this exact pipeline: no infrastructure, no AWS bill, the mechanics on a compressed clock you control.</p>
+        <p>The three-stack Terraform build runs the same flow against real EKS and member accounts when you want the wired version.</p>
+        <p style="font-size:14px;color:var(--faint)">Rotation periods are shortened so the two-key cadence is visible in minutes rather than months.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 11 INTERACTIVE SANDBOX -->
+  <section class="slide" id="s-sandbox">
+    <div class="sb-head">
+      <div>
+        <p class="kicker" style="margin-bottom:8px">Live demo · drive it yourself <span class="tag native" style="margin-left:6px">simulated</span></p>
+        <h2>The whole pipeline, on a clock you control</h2>
+      </div>
+      <div class="sb-day">Clock <b id="sb-day">Day 0</b> · period 60d · cap 120d</div>
+    </div>
+
+    <!-- pipeline strip -->
+    <div class="pipe" id="sb-pipe">
+      <div class="pnode">
+        <div class="pn-t"><span class="dot on" id="d-wif"></span>WIF auth</div>
+        <div class="pn-v">Federated identity</div>
+        <div class="pn-s" id="v-wif">OIDC &rarr; STS · no root key</div>
+      </div>
+      <span class="parrow">&rarr;</span>
+      <div class="pnode">
+        <div class="pn-t"><span class="dot on"></span>Mount &rarr; account</div>
+        <div class="pn-v" id="v-mount">aws-a/</div>
+        <div class="pn-s" id="v-acct">member 1111&hellip;acct-a</div>
+      </div>
+      <span class="parrow">&rarr;</span>
+      <div class="pnode">
+        <div class="pn-t"><span class="dot" id="d-role"></span>Static role</div>
+        <div class="pn-v" id="v-role">athena-a</div>
+        <div class="pn-s" id="v-keys">0 active keys</div>
+      </div>
+      <span class="parrow">&rarr;</span>
+      <div class="pnode">
+        <div class="pn-t"><span class="dot" id="d-file"></span>Agent file</div>
+        <div class="pn-v">aws.credentials</div>
+        <div class="pn-s" id="v-file">not rendered</div>
+      </div>
+      <span class="parrow">&rarr;</span>
+      <div class="pnode">
+        <div class="pn-t"><span class="dot" id="d-app"></span>App &rarr; Athena</div>
+        <div class="pn-v" id="v-app">holds &mdash;</div>
+        <div class="pn-s" id="v-query">no query yet</div>
+      </div>
+    </div>
+
+    <!-- controls -->
+    <div class="sb-controls">
+      <div class="grp">
+        <span class="ctl-label">Account</span>
+        <div class="seg" id="seg-acct">
+          <button data-acct="a" class="sel">aws-a</button>
+          <button data-acct="b">aws-b</button>
+        </div>
+      </div>
+      <div class="sep"></div>
+      <button class="btn primary" id="btn-rotate">Advance period &rarr; rotate</button>
+      <button class="btn" id="btn-query">Run Athena query</button>
+      <button class="btn" id="btn-reload">Reload app now</button>
+      <div class="sep"></div>
+      <label class="switch on" id="sw-reload">
+        <span class="track"></span>
+        <span class="lbl">Auto-reload app on render</span>
+      </label>
+      <div class="sep"></div>
+      <button class="btn ghost" id="btn-wif">Re-auth WIF</button>
+      <button class="btn ghost" id="btn-reset">Reset</button>
+    </div>
+
+    <!-- panels -->
+    <div class="sb-grid">
+      <div class="panel">
+        <h4>AWS IAM <span class="sub" id="iam-acct">member acct-a</span></h4>
+        <div id="iam-keys"><div class="empty">No access keys. Rotate to create the first.</div></div>
+        <div class="limit" id="iam-limit">AWS hard limit: 2 keys per user</div>
+      </div>
+
+      <div class="panel">
+        <h4>Rendered file <span class="sub">/etc/app/aws.credentials</span></h4>
+        <div class="filebox" id="filebox"><span style="color:var(--faint)">[default]</span><br>awaiting first render&hellip;</div>
+        <div class="appmem" id="appmem">App in-memory key: &mdash;</div>
+        <div class="qresult idle" id="qresult">No Athena query run yet.</div>
+      </div>
+
+      <div class="panel">
+        <h4>Audit log <span class="sub">rotations &amp; reads</span></h4>
+        <ul class="audit" id="audit"><li class="empty">Events land here as you drive the demo.</li></ul>
+      </div>
+    </div>
+
+    <p class="sb-hint">Try this: keep auto-reload ON and advance three periods, running a query each time &mdash; every query passes. Then switch auto-reload OFF, advance until the app's held key is deleted, and run a query to watch it fail. "Reload app now" is the agent exec that recovers it.</p>
+  </section>
+
+  <!-- 12 resets summary -->
+  <section class="slide">
+    <p class="kicker">Setting expectations</p>
+    <h2>Native behaviour versus your own orchestration</h2>
+    <div class="cols" style="margin-top:26px">
+      <div class="card ok stack">
+        <h3>Vault does this natively</h3>
+        <ul class="clean">
+          <li>Two-key, overlapping, delete-oldest rotation</li>
+          <li>Federated auth with no stored root key</li>
+          <li>Cross-account static role management</li>
+          <li>Rotation retry, telemetry, and audit</li>
+        </ul>
+      </div>
+      <div class="card stop stack">
+        <h3>You own this</h3>
+        <ul class="clean">
+          <li>Creating IAM users with boundary and tags (Terraform)</li>
+          <li>Setting <code>rotation_period</code> to half the target key age</li>
+          <li>Reloading the app so it adopts the new key in time</li>
+          <li>Staggering periods and per-account mount conventions</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- 13 close -->
+  <section class="slide">
+    <p class="kicker">Next steps</p>
+    <h2>Where we go from here</h2>
+    <div class="stack" style="margin-top:26px">
+      <ul class="clean two-col-list">
+        <li>Confirm app reload or restart path with the application owners</li>
+        <li>Agree per-account mount naming and boundary and tag standards</li>
+        <li>Provision the demo infrastructure and Vault config with Terraform</li>
+        <li>Run the rotation and cross-account demo on the EKS cluster</li>
+        <li>Set production <code>rotation_period</code> and staggering plan</li>
+        <li>Wire audit and telemetry into existing monitoring</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 16 answers summary -->
+  <section class="slide">
+    <p class="kicker">Summary · your four questions</p>
+    <h2>The answers you need to move forward</h2>
+    <div class="cols" style="margin-top:22px;row-gap:16px">
+
+      <div class="card ok stack">
+        <h3 style="display:flex;align-items:center;gap:9px"><span style="display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--gold-dim);border-radius:6px;color:var(--gold);font-family:var(--mono);font-size:13px;flex:none">1</span>User creation vs. key rotation</h3>
+        <p style="margin-top:2px">Vault rotates the key of a <strong>pre-existing</strong> IAM user only. A static role adopts the user and never creates it, so Terraform creates the user with its permissions boundary and tags.</p>
+        <span class="tag native" style="align-self:flex-start">you create the user · Vault rotates the key</span>
+      </div>
+
+      <div class="card gold stack">
+        <h3 style="display:flex;align-items:center;gap:9px"><span style="display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--gold-dim);border-radius:6px;color:var(--gold);font-family:var(--mono);font-size:13px;flex:none">2</span>Two-key overlapping rotation</h3>
+        <p style="margin-top:2px">Max-two, overlapping, delete-oldest is <strong>native</strong>. At expiry Vault adds a second key with the first still valid; the next rotation deletes the oldest. Set <code>rotation_period</code> to half the target key age. <strong>Zero disruption is the piece you own</strong>: the Vault-unaware app has to adopt the new key inside the overlap window, through Agent template reload or process supervisor restart.</p>
+        <span class="tag plan" style="align-self:flex-start">cadence native · reload or restart is yours</span>
+      </div>
+
+      <div class="card ok stack">
+        <h3 style="display:flex;align-items:center;gap:9px"><span style="display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--gold-dim);border-radius:6px;color:var(--gold);font-family:var(--mono);font-size:13px;flex:none">3</span>Cross-account model</h3>
+        <p style="margin-top:2px">One identity federates with <strong>plugin WIF</strong>, an OIDC token to STS with no stored root key, and assumes into each account. Best practice is <strong>one mount per member account</strong> for isolated policy, audit scope, and blast radius, onboarded by Terraform.</p>
+        <span class="tag native" style="align-self:flex-start">mount per account · recommended</span>
+      </div>
+
+      <div class="card ok stack">
+        <h3 style="display:flex;align-items:center;gap:9px"><span style="display:inline-grid;place-items:center;width:24px;height:24px;border:1px solid var(--gold-dim);border-radius:6px;color:var(--gold);font-family:var(--mono);font-size:13px;flex:none">4</span>Scale &amp; audit</h3>
+        <p style="margin-top:2px">Each static role is its own timer, so <strong>stagger periods</strong> to spread STS and IAM load and keep a per-account naming convention. Wire an <strong>audit device plus rotation telemetry</strong> for visibility, and lean on 2.0 rotation retry with backoff.</p>
+        <span class="tag native" style="align-self:flex-start">stagger · audit device + telemetry</span>
+      </div>
+
+    </div>
+  </section>
+
+  <div class="nav">
+    <button id="prev" aria-label="Previous slide">&larr;</button>
+    <button id="next" aria-label="Next slide">&rarr;</button>
+  </div>
+</div>
+
+<script>
+/* ---------- deck navigation ---------- */
+(function(){
+  var slides=[].slice.call(document.querySelectorAll('.slide'));
+  var i=0;
+  var hex='<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><path d="M372.1 43.9V329l-75.8 43.6v-82.4h-80.5V512l-75.5-43.9V183l75.5-43.6v83h80.5V0zm125.6 72.7v279.2L296.3 512v-87.4l126-72.7V72.7zm-282-29.2L90.1 160.1v279.2l-75.8-43.9V116.3L215.7 0z"/></svg>';
+  slides.forEach(function(s,n){
+    if(s.id==='s-title')return;
+    var f=document.createElement('div');
+    f.className='foot';
+    f.innerHTML='<span class="brand">'+hex+'HashiCorp Vault</span><span class="count"><b>'+String(n+1).padStart(2,'0')+'</b> / '+String(slides.length).padStart(2,'0')+'</span>';
+    s.appendChild(f);
+  });
+  function show(n){
+    i=Math.max(0,Math.min(slides.length-1,n));
+    slides.forEach(function(s,k){s.classList.toggle('active',k===i)});
+  }
+  document.getElementById('next').onclick=function(){show(i+1)};
+  document.getElementById('prev').onclick=function(){show(i-1)};
+  document.addEventListener('keydown',function(e){
+    var t=e.target;
+    var inControl=t&&(t.tagName==='BUTTON'||t.tagName==='INPUT'||t.tagName==='SELECT'||(t.closest&&t.closest('#s-sandbox')));
+    if(e.key===' '&&inControl)return; // let sandbox buttons take space
+    if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown'){show(i+1);e.preventDefault()}
+    if(e.key==='ArrowLeft'||e.key==='PageUp'){show(i-1);e.preventDefault()}
+    if(e.key==='Home')show(0);
+    if(e.key==='End')show(slides.length-1);
+  });
+  show(0);
+})();
+
+/* ---------- interactive rotation sandbox ---------- */
+(function(){
+  var PERIOD=60, CAP=120;
+  var ACCT={
+    a:{id:'1111',mount:'aws-a/',role:'athena-a',user:'athena-app-a',label:'acct-a'},
+    b:{id:'2222',mount:'aws-b/',role:'athena-b',user:'athena-app-b',label:'acct-b'}
+  };
+  var S;
+  function fresh(){
+    return {
+      day:0, acct:'a', reload:true,
+      wifDay:0,
+      k:{ a:blank(), b:blank() },
+      audit:[]
+    };
+  }
+  function blank(){ return {keys:[], seq:0, fileKey:null, appKey:null, lastQuery:null}; }
+
+  function rid(){
+    var h='0123456789ABCDEF', s='';
+    for(var i=0;i<16;i++) s+=h[Math.floor(Math.random()*16)];
+    return 'AKIA'+s;
+  }
+  function letter(n){ return String.fromCharCode(65+n); } // A,B,C...
+  function mask(id){ return id.slice(0,8)+'\u2026'+id.slice(-4); }
+
+  function log(kind,msg){
+    S.audit.unshift({day:S.day,acct:S.acct,kind:kind,msg:msg});
+    if(S.audit.length>60) S.audit.pop();
+  }
+
+  function rotate(){
+    var a=S.k[S.acct];
+    var lab=letter(a.seq++);
+    var nk={label:lab, id:rid(), created:S.day};
+    if(a.keys.length===0){
+      a.keys.push(nk);
+      log('new','static-role rotate: created Key '+lab+' ('+mask(nk.id)+') \u2014 1 active');
+    } else if(a.keys.length===1){
+      a.keys.push(nk);
+      log('new','rotate: created Key '+lab+'; Key '+a.keys[0].label+' still valid \u2014 overlap begins, 2 active');
+    } else {
+      var old=a.keys.shift();
+      log('del','rotate: deleted oldest Key '+old.label+' (age '+(S.day-old.created)+'d)');
+      a.keys.push(nk);
+      log('new','rotate: created Key '+lab+' \u2014 2 active');
+    }
+    // agent reads static-creds -> newest key, re-renders file
+    a.fileKey=nk.label;
+    log('read','agent read '+S.acct+' static-creds; rendered file \u2192 Key '+lab);
+    if(a.appKey===null){
+      a.appKey=nk.label;
+      log('app','app started; loaded Key '+lab);
+    } else if(S.reload){
+      a.appKey=nk.label;
+      log('app','auto-reload: app adopted Key '+lab+' in overlap window');
+    } else {
+      log('app','no reload: app still holding Key '+a.appKey);
+    }
+  }
+
+  function reloadApp(){
+    var a=S.k[S.acct];
+    if(a.fileKey===null){ log('app','nothing rendered yet; nothing to load'); return; }
+    if(a.appKey===a.fileKey){ log('app','systemctl reload: app already on Key '+a.fileKey); return; }
+    a.appKey=a.fileKey;
+    log('app','systemctl reload: app adopted Key '+a.fileKey);
+  }
+
+  function query(){
+    var a=S.k[S.acct];
+    if(a.appKey===null){
+      a.lastQuery={ok:false,msg:'app has no credentials yet',day:S.day};
+      log('q','Athena query failed: app has no credentials');
+      return;
+    }
+    var live=a.keys.some(function(k){return k.label===a.appKey;});
+    if(live){
+      a.lastQuery={ok:true,msg:'SELECT succeeded with Key '+a.appKey,day:S.day};
+      log('q','Athena query OK using Key '+a.appKey);
+    } else {
+      a.lastQuery={ok:false,msg:'InvalidAccessKeyId \u2014 app is using Key '+a.appKey+', which AWS has deleted',day:S.day};
+      log('q','Athena query FAILED: Key '+a.appKey+' was deleted');
+    }
+  }
+
+  /* ---- render ---- */
+  var $=function(id){return document.getElementById(id);};
+
+  function render(){
+    var acc=ACCT[S.acct], a=S.k[S.acct];
+    $('sb-day').textContent='Day '+S.day;
+
+    // pipeline
+    $('v-wif').innerHTML='OIDC \u2192 STS · token '+ (S.day-S.wifDay) +'d';
+    $('v-mount').textContent=acc.mount;
+    $('v-acct').innerHTML='member '+acc.id+'\u2026'+acc.label;
+    $('v-role').textContent=acc.role;
+    $('v-keys').textContent=a.keys.length+' active key'+(a.keys.length===1?'':'s');
+    $('d-role').className='dot'+(a.keys.length?' on':'');
+    $('v-file').innerHTML=a.fileKey?('Key '+a.fileKey):'not rendered';
+    $('d-file').className='dot'+(a.fileKey?' on':'');
+    $('v-app').innerHTML='holds '+(a.appKey?('Key '+a.appKey):'\u2014');
+    var appLive=a.appKey&&a.keys.some(function(k){return k.label===a.appKey;});
+    $('d-app').className='dot'+(a.appKey?(appLive?' on':' off'):'');
+    if(a.lastQuery){ $('v-query').innerHTML=a.lastQuery.ok?'last query OK':'last query FAILED'; }
+    else { $('v-query').textContent='no query yet'; }
+
+    // IAM panel
+    $('iam-acct').textContent='member '+acc.label;
+    var box=$('iam-keys');
+    if(a.keys.length===0){
+      box.innerHTML='<div class="empty">No access keys. Rotate to create the first.</div>';
+    } else {
+      box.innerHTML=a.keys.map(function(k,idx){
+        var current=(idx===a.keys.length-1);
+        var age=S.day-k.created;
+        return '<div class="keyrow'+(current?' current':'')+'">'+
+          '<span class="kb">'+k.label+'</span>'+
+          '<div class="kmeta"><div class="kid">'+mask(k.id)+'</div>'+
+          '<div class="kage">created Day '+k.created+' · age '+age+'d / '+CAP+'d</div></div>'+
+          (current?'<span class="kbadge">current</span>':'')+
+        '</div>';
+      }).join('');
+    }
+    $('iam-limit').textContent='AWS hard limit: 2 keys per user · '+a.keys.length+'/2 in use';
+
+    // file + app memory
+    if(a.fileKey===null){
+      $('filebox').innerHTML='<span style="color:var(--faint)">[default]</span><br>awaiting first render\u2026';
+    } else {
+      var fk=a.keys.filter(function(k){return k.label===a.fileKey;})[0];
+      $('filebox').innerHTML='<span style="color:var(--faint)">[default]</span><br>'+
+        'aws_access_key_id=<span class="fk">'+(fk?fk.id:'')+'</span><br>'+
+        'aws_secret_access_key=<span class="fk">\u2022\u2022\u2022\u2022\u2022\u2022 (Key '+a.fileKey+')</span>';
+    }
+    var mem=$('appmem');
+    if(a.appKey===null){ mem.className='appmem'; mem.innerHTML='App in-memory key: &mdash;'; }
+    else if(a.appKey===a.fileKey){ mem.className='appmem sync'; mem.innerHTML='App in-memory key: <b>Key '+a.appKey+'</b> \u2713 in sync with file'; }
+    else { mem.className='appmem drift'; mem.innerHTML='App in-memory key: <b>Key '+a.appKey+'</b> \u2260 file (Key '+a.fileKey+') \u2014 drifted'; }
+
+    var q=$('qresult');
+    if(!a.lastQuery){ q.className='qresult idle'; q.textContent='No Athena query run yet.'; }
+    else if(a.lastQuery.ok){ q.className='qresult ok'; q.textContent='\u2713 '+a.lastQuery.msg+' (Day '+a.lastQuery.day+')'; }
+    else { q.className='qresult fail'; q.textContent='\u2717 '+a.lastQuery.msg+' (Day '+a.lastQuery.day+')'; }
+
+    // audit
+    var au=$('audit');
+    if(S.audit.length===0){ au.innerHTML='<li class="empty">Events land here as you drive the demo.</li>'; }
+    else {
+      au.innerHTML=S.audit.map(function(e){
+        var cls=e.kind==='del'?'evt-del':(e.kind==='new'?'evt-new':'');
+        return '<li class="'+cls+'"><span class="ad">D'+e.day+'</span><span class="ax">['+e.acct+'] '+e.msg+'</span></li>';
+      }).join('');
+    }
+  }
+
+  /* ---- keep the toggle and account buttons in step with state ---- */
+  function syncControls(){
+    $('sw-reload').classList.toggle('on', S.reload);
+    document.querySelectorAll('#seg-acct button').forEach(function(x){
+      x.classList.toggle('sel', x.getAttribute('data-acct')===S.acct);
+    });
+  }
+
+  function reset(){
+    S=fresh();
+    syncControls();
+    render();
+  }
+
+  /* ---- wire controls once ---- */
+  function init(){
+    document.querySelectorAll('#seg-acct button').forEach(function(b){
+      b.onclick=function(){ S.acct=b.getAttribute('data-acct'); syncControls(); render(); };
+    });
+    $('btn-rotate').onclick=function(){ S.day+=PERIOD; rotate(); render(); };
+    $('btn-query').onclick=function(){ query(); render(); };
+    $('btn-reload').onclick=function(){ reloadApp(); render(); };
+    $('btn-wif').onclick=function(){ S.wifDay=S.day; log('wif','re-authenticated: fresh OIDC token minted, no stored key'); render(); };
+    $('sw-reload').onclick=function(){
+      S.reload=!S.reload;
+      syncControls();
+      log('cfg','auto-reload on render turned '+(S.reload?'ON':'OFF'));
+      render();
+    };
+    $('btn-reset').onclick=reset;
+    reset();
+  }
+  if(document.readyState==='loading'){ document.addEventListener('DOMContentLoaded',init); }
+  else { init(); }
+})();
+
+/* ---------- tab groups ---------- */
+(function(){
+  document.querySelectorAll('.tabs').forEach(function(bar){
+    var scope=bar.parentElement;
+    var btns=[].slice.call(bar.querySelectorAll('.tab-btn'));
+    var panels=[].slice.call(scope.querySelectorAll('.tab-panel'));
+    btns.forEach(function(b){
+      b.onclick=function(){
+        var tgt=b.getAttribute('data-tab');
+        btns.forEach(function(x){x.classList.toggle('sel',x===b);});
+        panels.forEach(function(p){p.classList.toggle('sel',p.getAttribute('data-tab')===tgt);});
+      };
+    });
+  });
+})();
+</script>
+</body>
+</html>
