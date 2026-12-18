@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Vault Counts Clients · Licensing Visualiser</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0b0b0e; --ink-2:#101015; --panel:#17171d; --panel-2:#1d1d25;
+    --wire:rgba(255,255,255,.09); --wire-strong:rgba(255,255,255,.16);
+    --paper:#f4f4f2; --muted:#8b8b96; --muted-2:#6a6a74;
+    --yellow:#ffcf25; --yellow-dim:rgba(255,207,37,.14);
+    --c-entity:#ffcf25; --c-nonentity:#7fb0c9; --c-acme:#7dd0a3; --c-sync:#c792ea; --c-ops:#6a6a74;
+    --warn:#ff8a65; --warn-dim:rgba(255,138,101,.13); --ok:#7dd0a3; --ok-dim:rgba(125,208,163,.13);
+    --font-ui:"Space Grotesk",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    --font-mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:radial-gradient(120% 80% at 50% -10%,#141420 0%,var(--ink) 55%) fixed;color:var(--paper);
+    font-family:var(--font-ui);line-height:1.5;-webkit-font-smoothing:antialiased;min-height:100vh}
+  .frame{max-width:1320px;margin:0 auto;padding:28px 22px 40px}
+  code{font-family:var(--font-mono);font-size:.88em;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:4px;color:#e9e9ef}
+  button{font-family:inherit}
+
+  /* header */
+  header.top{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;flex-wrap:wrap;padding-bottom:18px;border-bottom:1px solid var(--wire)}
+  .brand{display:flex;align-items:center;gap:16px}
+  .brand .mark{width:30px;height:30px;color:var(--yellow)}
+  .brand .divider{width:1px;height:30px;background:var(--wire-strong)}
+  .brand .eyebrow{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--yellow);font-weight:600}
+  .brand h1{font-size:20px;font-weight:600;margin:2px 0 0;letter-spacing:-.01em}
+  .modes{display:flex;gap:4px;background:var(--panel);border:1px solid var(--wire);border-radius:10px;padding:4px}
+  .modes button{border:0;background:transparent;color:var(--muted);padding:8px 14px;border-radius:7px;font-size:13px;font-weight:500;cursor:pointer}
+  .modes button.on{background:var(--yellow);color:#111}
+  .modes button:focus-visible,.scen button:focus-visible,.rail button:focus-visible,.nav button:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+
+  /* counts / doesn't count strip */
+  .primer{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;margin:18px 0}
+  .primer .box{background:var(--panel);border:1px solid var(--wire);border-radius:12px;padding:14px 16px}
+  .primer h3{margin:0 0 10px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .types{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .type{border-left:3px solid var(--c);padding:2px 0 2px 10px}
+  .type b{display:block;font-size:13px;font-weight:600}
+  .type span{font-size:12px;color:var(--muted);line-height:1.4;display:block}
+  .free{display:flex;flex-wrap:wrap;gap:6px}
+  .free span{font-family:var(--font-mono);font-size:11px;padding:4px 8px;border-radius:999px;border:1px solid var(--wire-strong);color:var(--muted);
+    text-decoration:line-through;text-decoration-color:rgba(255,255,255,.25)}
+  .primer .note{font-size:12px;color:var(--muted);margin:10px 0 0}
+
+  /* scenario tabs */
+  .scen{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .scen button{display:flex;align-items:center;gap:8px;border:1px solid var(--wire);background:var(--panel);color:var(--muted);
+    padding:9px 13px;border-radius:10px;font-size:13px;font-weight:500;cursor:pointer;transition:all .2s}
+  .scen button svg{width:15px;height:15px}
+  .scen button:hover{color:var(--paper);border-color:var(--wire-strong)}
+  .scen button.on{color:var(--paper);border-color:var(--yellow);background:linear-gradient(180deg,var(--yellow-dim),var(--panel))}
+  .scen button.on svg{color:var(--yellow)}
+
+  .rail{display:flex;gap:6px;margin:0 0 16px}
+  .rail button{flex:1;height:6px;border:0;padding:0;border-radius:3px;background:var(--panel-2);cursor:pointer;transition:background .25s}
+  .rail button:hover{background:#2a2a34}
+  .rail button.done{background:rgba(255,207,37,.4)}
+  .rail button.here{background:var(--yellow)}
+  .rail button.g{box-shadow:inset 0 -2px 0 var(--warn)}
+
+  /* layout */
+  .main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+  .card{background:linear-gradient(180deg,var(--panel) 0%,var(--panel-2) 100%);border:1px solid var(--wire);border-radius:14px}
+
+  /* stage */
+  .stage{position:relative;padding:20px 18px;min-height:400px;display:grid;grid-template-columns:1fr 2.15fr 1fr;gap:34px;align-items:center;overflow:hidden}
+  .stage svg.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+  .col{display:flex;flex-direction:column;justify-content:center;gap:12px;position:relative;z-index:1;min-width:0}
+  .colhead{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted-2);margin-bottom:-2px}
+  .vault{position:relative;z-index:1;border:1px dashed rgba(255,207,37,.35);border-radius:14px;padding:34px 16px 16px;
+    display:grid;grid-template-columns:1fr 1fr;gap:44px;background:rgba(255,207,37,.025);min-height:260px;align-items:center}
+  .vault .vlabel{position:absolute;top:10px;left:14px;display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--yellow);font-weight:600}
+  .vault .vlabel svg{width:13px;height:13px}
+  .vault .vns{position:absolute;top:10px;right:14px;font-family:var(--font-mono);font-size:10.5px;color:var(--muted-2)}
+
+  .node{position:relative;display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;background:var(--ink-2);
+    border:1px solid var(--wire);font-size:12.5px;animation:pop .4s ease both;min-width:0}
+  .node .ic{flex:0 0 auto;width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:rgba(255,255,255,.05);color:var(--paper)}
+  .node .ic svg{width:16px;height:16px}
+  .node .tx{min-width:0;flex:1}
+  .node .lbl{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .node .sub{font-family:var(--font-mono);font-size:10.5px;color:var(--muted);line-height:1.35}
+  .node .mult{position:absolute;top:-8px;right:-6px;font-family:var(--font-mono);font-size:10px;font-weight:700;background:var(--paper);color:#111;
+    padding:1px 6px;border-radius:999px}
+  .node.stack{box-shadow:4px 4px 0 -1px var(--ink-2),4px 4px 0 0 var(--wire-strong),8px 8px 0 -1px var(--ink-2),8px 8px 0 0 var(--wire)}
+  .node .agent{display:inline-block;margin-top:4px;font-family:var(--font-mono);font-size:9.5px;letter-spacing:.04em;padding:1px 6px;border-radius:999px;
+    border:1px solid rgba(127,176,201,.5);color:var(--c-nonentity)}
+  .node .ctag{display:inline-block;margin-top:4px;margin-left:4px;font-family:var(--font-mono);font-size:9.5px;font-weight:700;padding:1px 6px;border-radius:999px;color:#111}
+  .node.auth .ic{color:var(--yellow);background:var(--yellow-dim)}
+  .node.eng .ic{color:var(--paper)}
+  .node.dest .ic{color:var(--c-nonentity)}
+  .node.hot{border-color:rgba(255,207,37,.55);animation:pop .4s ease both,ring 2.4s ease-in-out infinite .4s}
+  @keyframes pop{from{transform:translateY(6px);opacity:0}to{transform:none;opacity:1}}
+  @keyframes ring{0%,100%{box-shadow:0 0 0 0 rgba(255,207,37,0)}50%{box-shadow:0 0 0 4px rgba(255,207,37,.12)}}
+  .empty{font-family:var(--font-mono);font-size:11px;color:var(--muted-2);font-style:italic;text-align:center}
+
+  /* narration */
+  .narr{margin-top:14px;padding:18px 20px;display:grid;grid-template-columns:1fr auto;gap:18px;align-items:end}
+  .narr .kick{font-family:var(--font-mono);font-size:11px;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pill{font-family:var(--font-mono);font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border-radius:999px}
+  .pill.gotcha{background:var(--warn-dim);color:var(--warn);border:1px solid rgba(255,138,101,.4)}
+  .pill.fix{background:var(--ok-dim);color:var(--ok);border:1px solid rgba(125,208,163,.4)}
+  .pill.rule{background:var(--yellow-dim);color:var(--yellow);border:1px solid rgba(255,207,37,.4)}
+  .narr h2{margin:6px 0 6px;font-size:21px;letter-spacing:-.015em;font-weight:600}
+  .narr p{margin:0;color:#c9c9d1;font-size:14.5px;max-width:78ch}
+  .narr p + p{margin-top:8px}
+  .narr .takeaway{margin-top:10px;font-size:13px;color:var(--paper);border-left:2px solid var(--yellow);padding-left:10px}
+  .narr.gotcha{border-color:rgba(255,138,101,.35)}
+  .narr.gotcha .takeaway{border-color:var(--warn)}
+  .narr.fix .takeaway{border-color:var(--ok)}
+  .nav{display:flex;gap:8px}
+  .nav button{border:1px solid var(--wire-strong);background:var(--ink-2);color:var(--paper);padding:9px 14px;border-radius:9px;font-size:13px;cursor:pointer}
+  .nav button.primary{background:var(--yellow);color:#111;border-color:var(--yellow);font-weight:600}
+  .nav button:disabled{opacity:.35;cursor:default}
+
+  /* meter */
+  .meter{padding:18px;position:sticky;top:16px}
+  .meter h3{margin:0;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .big{display:flex;align-items:baseline;gap:10px;margin:6px 0 2px}
+  .big .num{font-size:54px;font-weight:700;letter-spacing:-.03em;line-height:1;font-variant-numeric:tabular-nums}
+  .big .unit{color:var(--muted);font-size:13px}
+  .big .delta{font-family:var(--font-mono);font-size:12px;font-weight:700;padding:2px 7px;border-radius:999px;opacity:0;transition:opacity .3s}
+  .big .delta.show{opacity:1}
+  .big .delta.up{background:var(--warn-dim);color:var(--warn)}
+  .big .delta.down{background:var(--ok-dim);color:var(--ok)}
+  .period{font-size:11.5px;color:var(--muted-2);margin-bottom:12px}
+  .bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--ink-2);margin-bottom:12px}
+  .bar i{display:block;height:100%;transition:width .5s ease}
+  .cats{display:grid;gap:6px;margin-bottom:14px}
+  .cat{display:flex;align-items:center;gap:8px;font-size:12.5px}
+  .cat .dot{width:9px;height:9px;border-radius:3px}
+  .cat .n{margin-left:auto;font-family:var(--font-mono);font-weight:700;font-variant-numeric:tabular-nums}
+  .cat.zero{color:var(--muted-2)}
+  .ops{border-top:1px solid var(--wire);border-bottom:1px solid var(--wire);padding:10px 0;margin-bottom:12px;display:flex;align-items:center;gap:10px}
+  .ops .opn{font-family:var(--font-mono);font-size:16px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+  .ops .opl{font-size:11.5px;color:var(--muted);line-height:1.35}
+  .ops .zero{margin-left:auto;font-family:var(--font-mono);font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid var(--wire-strong);color:var(--muted);white-space:nowrap}
+  .ledger{display:flex;flex-direction:column;gap:6px;max-height:330px;overflow:auto}
+  .lrow{display:grid;grid-template-columns:4px 1fr auto;gap:9px;padding:8px 10px;border-radius:9px;background:var(--ink-2);border:1px solid var(--wire);align-items:start}
+  .lrow .bar4{width:4px;height:100%;border-radius:2px}
+  .lrow .ll{font-size:12.5px;font-weight:600}
+  .lrow .lw{font-family:var(--font-mono);font-size:10.5px;color:var(--muted);line-height:1.4}
+  .lrow .lx{font-family:var(--font-mono);font-size:12px;font-weight:700}
+  .lrow.is-new{animation:pop .45s ease;border-color:rgba(255,138,101,.45)}
+  .lempty{font-size:12px;color:var(--muted-2);font-style:italic}
+
+  /* sandbox */
+  .sb-pal{padding:14px 16px;margin-bottom:14px}
+  .sb-pal h3{margin:0 0 10px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .sb-pal .btns{display:flex;flex-wrap:wrap;gap:8px}
+  .sb-pal button{display:flex;align-items:center;gap:7px;border:1px solid var(--wire-strong);background:var(--ink-2);color:var(--paper);padding:7px 11px;border-radius:9px;font-size:12.5px;cursor:pointer}
+  .sb-pal button svg{width:14px;height:14px;color:var(--yellow)}
+  .sb-pal button:hover{border-color:var(--yellow)}
+  .sb-pal .acts{display:flex;gap:8px;margin-top:10px}
+  .sb-pal .acts button{background:transparent;color:var(--muted)}
+  .sb-pal .acts button svg{color:var(--muted)}
+  .sb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  .sbc{padding:14px 16px;animation:pop .35s ease}
+  .sbc .hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .sbc .hd .ic{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;background:rgba(255,255,255,.05)}
+  .sbc .hd .ic svg{width:16px;height:16px}
+  .sbc .hd b{font-size:13.5px}
+  .sbc .hd small{display:block;font-family:var(--font-mono);font-size:10.5px;color:var(--muted)}
+  .sbc .x{margin-left:auto;border:0;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;line-height:1}
+  .sbc .x:hover{color:var(--warn)}
+  .f{display:grid;grid-template-columns:1fr 150px;gap:8px;align-items:center;margin-bottom:7px;font-size:12.5px;color:#c9c9d1}
+  .f input[type=number],.f select{width:100%;background:var(--ink-2);border:1px solid var(--wire-strong);color:var(--paper);border-radius:7px;padding:5px 8px;
+    font-family:var(--font-mono);font-size:12px}
+  .f input[type=checkbox]{justify-self:end;width:16px;height:16px;accent-color:var(--yellow)}
+  .res{margin-top:10px;padding:9px 11px;border-radius:9px;background:var(--ink-2);border:1px solid var(--wire);display:flex;gap:10px;align-items:flex-start}
+  .res .rn{font-size:24px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+  .res .rw{font-size:11.5px;color:var(--muted);line-height:1.4}
+  .res .rw b{color:var(--paper);font-weight:600}
+  .sb-empty{padding:40px;text-align:center;color:var(--muted)}
+
+  footer{margin-top:26px;padding-top:14px;border-top:1px solid var(--wire);font-size:11.5px;color:var(--muted-2);display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+  footer a{color:var(--muted)}
+  .kbd{font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--wire-strong);border-radius:4px;padding:0 4px}
+
+  [hidden]{display:none!important}
+  @media (max-width:1100px){.main{grid-template-columns:1fr}.meter{position:static}.primer{grid-template-columns:1fr}}
+  @media (max-width:760px){.types{grid-template-columns:1fr 1fr}.stage{grid-template-columns:1fr;gap:14px}.vault{grid-template-columns:1fr;gap:14px}
+    .stage svg.wires{display:none}.narr{grid-template-columns:1fr}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 4h28L16 30z" fill="currentColor"/><path d="M12 9h2.6v2.6H12zM15.7 9h2.6v2.6h-2.6zM19.4 9H22v2.6h-2.6zM15.7 12.7h2.6v2.6h-2.6zM12 12.7h2.6v2.6H12zM19.4 12.7H22v2.6h-2.6zM15.7 16.4h2.6V19h-2.6z" fill="#111"/></svg>
+      <div class="divider"></div>
+      <div>
+        <div class="eyebrow">Vault Enterprise · Client-based licensing</div>
+        <h1>What counts as a Vault client?</h1>
+      </div>
+    </div>
+    <div class="modes" role="tablist" aria-label="Mode">
+      <button id="m-guided" class="on" role="tab" aria-selected="true">Guided scenarios</button>
+      <button id="m-sandbox" role="tab" aria-selected="false">Estimate your estate</button>
+    </div>
+  </header>
+
+  <section class="primer" aria-label="Client types">
+    <div class="box">
+      <h3>Counted · once per unique identity, per billing period</h3>
+      <div class="types">
+        <div class="type" style="--c:var(--c-entity)"><b>Entity clients</b><span>People and machines that log in through an auth method. One identity entity = one client.</span></div>
+        <div class="type" style="--c:var(--c-nonentity)"><b>Non-entity clients</b><span>Tokens with no identity behind them. One client per unique namespace + policy set.</span></div>
+        <div class="type" style="--c:var(--c-acme)"><b>ACME clients</b><span>Certificates issued over ACME. One client per unique set of CN, DNS SANs and IP SANs.</span></div>
+        <div class="type" style="--c:var(--c-sync)"><b>Secret sync clients</b><span>Secrets pushed to an external store. One client per synced secret, whatever the number of destinations.</span></div>
+      </div>
+    </div>
+    <div class="box">
+      <h3>Not counted · use as much as you like</h3>
+      <div class="free">
+        <span>API calls</span><span>secret reads &amp; writes</span><span>dynamic credentials</span><span>leases &amp; renewals</span>
+        <span>certs issued via API</span><span>encrypt / decrypt ops</span><span>Vault Agent / Proxy itself</span><span>pods &amp; replicas</span><span>token re-logins</span>
+      </div>
+      <p class="note">Vault meters <b>who</b> is accessing it, not <b>how much</b>. The billing period is annual for self-managed Vault and monthly for HCP Vault Dedicated.</p>
+    </div>
+  </section>
+
+  <!-- GUIDED -->
+  <section id="guided">
+    <nav class="scen" id="scen" aria-label="Scenarios"></nav>
+    <div class="rail" id="rail" aria-label="Steps"></div>
+    <div class="main">
+      <div>
+        <div class="card stage" id="stage">
+          <svg class="wires" id="wires" aria-hidden="true"></svg>
+          <div class="col" id="c-actors"></div>
+          <div class="vault" id="c-vault">
+            <div class="vlabel"><svg viewBox="0 0 32 32"><path d="M2 4h28L16 30z" fill="currentColor"/></svg>Vault cluster</div>
+            <div class="vns" id="vns"></div>
+            <div class="col" id="c-auth"></div>
+            <div class="col" id="c-eng"></div>
+          </div>
+          <div class="col" id="c-dest"></div>
+        </div>
+        <div class="card narr" id="narr">
+          <div>
+            <div class="kick" id="kick"></div>
+            <h2 id="st-title"></h2>
+            <div id="st-body"></div>
+          </div>
+          <div class="nav">
+            <button id="prev" aria-label="Previous step">← Back</button>
+            <button id="next" class="primary" aria-label="Next step">Next →</button>
+          </div>
+        </div>
+      </div>
+      <aside class="card meter" id="meter-g"></aside>
+    </div>
+  </section>
+
+  <!-- SANDBOX -->
+  <section id="sandbox" hidden>
+    <div class="main">
+      <div>
+        <div class="card sb-pal">
+          <h3>Add something that talks to Vault</h3>
+          <div class="btns" id="pal"></div>
+          <div class="acts">
+            <button id="sb-example">Load an example estate</button>
+            <button id="sb-clear">Clear all</button>
+          </div>
+        </div>
+        <div class="sb-grid" id="sb-grid"></div>
+      </div>
+      <aside class="card meter" id="meter-s"></aside>
+    </div>
+  </section>
+
+  <footer>
+    <span>A simplified model built from the Vault Enterprise client-count documentation. Your contract terms take precedence. Check edge cases with your HashiCorp account team.
+      <a href="https://developer.hashicorp.com/vault/docs/concepts/billing/clients" target="_blank" rel="noopener">Client count docs ↗</a></span>
+    <span><span class="kbd">←</span> <span class="kbd">→</span> step through</span>
+  </footer>
+</div>
+
+<script>
+/* ---------- icons ---------- */
+const I = {
+  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  pod:'<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>',
+  server:'<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  pipe:'<circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 12h4l5-5M11.5 12l5 5"/>',
+  term:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  db:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  cloud:'<path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19.5 10 4 4 0 0 1 18 18z"/>',
+  cert:'<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M7 7h10M7 10.5h6"/><circle cx="16" cy="17" r="3"/><path d="M14.5 19.5L14 23l2-1 2 1-.5-3.5"/>',
+  key:'<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
+  lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  shield:'<path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z"/>',
+  sync:'<path d="M4 12a8 8 0 0 1 14-5.3L20 9M20 12a8 8 0 0 1-14 5.3L4 15M20 4v5h-5M4 20v-5h5"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  layers:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+  bolt:'<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'
+};
+const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${I[n]}</svg>`;
+
+const CAT = {
+  entity:   {name:'Entity',     color:'var(--c-entity)',    hex:'#ffcf25'},
+  nonentity:{name:'Non-entity', color:'var(--c-nonentity)', hex:'#7fb0c9'},
+  acme:     {name:'ACME',       color:'var(--c-acme)',      hex:'#7dd0a3'},
+  sync:     {name:'Secret sync',color:'var(--c-sync)',      hex:'#c792ea'}
+};
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+
+/* ---------- node catalogue ---------- */
+const N = {
+  // actors
+  alice:   {k:'a', i:'user',   l:'Alice',            s:'developer · Vault UI'},
+  aliceCli:{k:'a', i:'user',   l:'Alice (CLI)',      s:'same person · LDAP login'},
+  pay:     {k:'a', i:'pod',    l:'payments-api',     s:'30 pods · SA payments'},
+  orders:  {k:'a', i:'server', l:'orders-svc',       s:'EC2 Auto Scaling group'},
+  gha:     {k:'a', i:'pipe',   l:'GitHub Actions',   s:'db-migrate workflow'},
+  certmgr: {k:'a', i:'pod',    l:'cert-manager',     s:'Vault issuer · 1 SA'},
+  www:     {k:'a', i:'globe',  l:'www.example.com',  s:'certbot · ACME'},
+  api:     {k:'a', i:'globe',  l:'api.example.com',  s:'certbot · ACME'},
+  shop:    {k:'a', i:'globe',  l:'shop.example.com', s:'Caddy · ACME'},
+  edge:    {k:'a', i:'server', l:'edge fleet',       s:'1 cert per hostname'},
+  checkout:{k:'a', i:'server', l:'checkout-svc',     s:'20 instances · AppRole'},
+  etl:     {k:'a', i:'term',   l:'nightly-etl',      s:'orphan token per run'},
+  // auth
+  oidc:    {k:'auth', i:'shield', l:'OIDC',          s:'auth/oidc · Okta'},
+  ldap:    {k:'auth', i:'shield', l:'LDAP',          s:'auth/ldap'},
+  k8s:     {k:'auth', i:'shield', l:'Kubernetes',    s:'auth/kubernetes'},
+  aws:     {k:'auth', i:'shield', l:'AWS IAM',       s:'auth/aws · role orders'},
+  jwt:     {k:'auth', i:'shield', l:'JWT',           s:'auth/jwt · GitHub OIDC'},
+  approle: {k:'auth', i:'shield', l:'AppRole',       s:'auth/approle'},
+  token:   {k:'auth', i:'shield', l:'Token',         s:'auth/token · no entity'},
+  acme:    {k:'auth', i:'globe',  l:'ACME directory',s:'pki/acme · no Vault login'},
+  oidcP:   {k:'auth', i:'shield', l:'OIDC',          s:'ns platform/'},
+  oidcA:   {k:'auth', i:'shield', l:'OIDC',          s:'ns platform/team-a/'},
+  oidcB:   {k:'auth', i:'shield', l:'OIDC',          s:'ns platform/team-b/'},
+  k8sE:    {k:'auth', i:'shield', l:'Kubernetes',    s:'cluster vault-east'},
+  k8sW:    {k:'auth', i:'shield', l:'Kubernetes',    s:'cluster vault-west'},
+  // engines
+  kv:      {k:'eng', i:'key',    l:'KV v2',          s:'secret/'},
+  db:      {k:'eng', i:'db',     l:'Database',       s:'database/'},
+  pki:     {k:'eng', i:'cert',   l:'PKI',            s:'pki/'},
+  transit: {k:'eng', i:'lock',   l:'Transit',        s:'transit/ · key cards'},
+  kvA:     {k:'eng', i:'key',    l:'KV v2',          s:'team-a/secret/'},
+  kvB:     {k:'eng', i:'key',    l:'KV v2',          s:'team-b/secret/'},
+  kvE:     {k:'eng', i:'key',    l:'KV v2',          s:'vault-east'},
+  kvW:     {k:'eng', i:'key',    l:'KV v2',          s:'vault-west'},
+  // destinations
+  pg:      {k:'dest', i:'db',    l:'PostgreSQL',     s:'short-lived users'},
+  tls:     {k:'dest', i:'cert',  l:'TLS endpoints',  s:'issued certificates'},
+  cards:   {k:'dest', i:'db',    l:'Card store',     s:'ciphertext only'},
+  awssm:   {k:'dest', i:'cloud', l:'AWS Secrets Mgr',s:'sync destination'},
+  azkv:    {k:'dest', i:'cloud', l:'Azure Key Vault',s:'sync destination'},
+  gcpsm:   {k:'dest', i:'cloud', l:'GCP Secret Mgr', s:'sync destination'},
+  files:   {k:'dest', i:'term',  l:'Rendered files', s:'/vault/secrets/*'}
+};
+
+/* ---------- scenarios ----------
+   step: t title, tag, body, take, actors[], auth[], eng[], dest[], flows[{p,c}], ledger[{c,l,w,n}], ops, ns */
+const L = (c,l,w,n=1) => ({c,l,w,n});
+const F = (c,...p) => ({c,p});
+
+const ALICE = L('entity','Alice','OIDC alias alice@corp → entity');
+const PAY = L('entity','payments-api','k8s alias = service account UID');
+
+const SCEN = [
+{ id:'kv', name:'Static secrets', icon:'key', steps:[
+  { t:'A person signs in and reads a secret', tag:'rule',
+    body:'<p>Alice opens the Vault UI and signs in through <code>OIDC</code>. Vault maps her login to an <b>identity entity</b> through an entity alias, then she reads <code>secret/payments/stripe</code>.</p>',
+    take:'The login creates the client. Alice is now 1 entity client for the rest of the billing period.',
+    actors:['alice'], auth:['oidc'], eng:['kv'], dest:[],
+    flows:[F('entity','alice','oidc','kv')], ledger:[ALICE], ops:1 },
+  { t:'Reading more costs nothing extra', tag:'rule',
+    body:'<p>Over the month Alice reads, lists and updates 340 secrets, and signs in again every morning when her token expires.</p>',
+    take:'Requests, re-logins and new tokens for the same entity are free. Still 1 client.',
+    actors:[{id:'alice',mult:'340 ops'}], auth:['oidc'], eng:['kv'], dest:[],
+    flows:[F('entity','alice','oidc','kv')], ledger:[ALICE], ops:340 },
+  { t:'Two auth methods, two clients', tag:'gotcha',
+    body:'<p>Alice also uses the CLI, which signs in through <code>LDAP</code>. Each auth mount creates its own entity alias. Unless an admin links the two aliases, Vault sees two separate entities.</p>',
+    take:'One person, two logins, two unlinked entities = 2 clients.',
+    actors:['alice','aliceCli'], auth:['oidc','ldap'], eng:['kv'], dest:[],
+    flows:[F('entity','alice','oidc','kv'),F('entity','aliceCli','ldap','kv')],
+    ledger:[ALICE, L('entity','Alice (LDAP)','separate entity from ldap alias alice')], ops:410 },
+  { t:'Fix: link the aliases to one entity', tag:'fix',
+    body:'<p>An admin adds the LDAP alias to Alice\'s existing entity (<code>vault write identity/entity-alias …</code>), or automates this with an identity sync. Both logins now resolve to the same entity ID.</p><p>Activity already recorded in this period stays recorded. The saving applies from here on.</p>',
+    take:'Aliases from any number of auth methods on one entity = 1 client.',
+    actors:['alice','aliceCli'], auth:['oidc','ldap'], eng:['kv'], dest:[],
+    flows:[F('entity','alice','oidc','kv'),F('entity','aliceCli','ldap','kv')],
+    ledger:[L('entity','Alice','OIDC + LDAP aliases on one entity')], ops:410 },
+  { t:'Apps reading through Vault Agent', tag:'rule',
+    body:'<p><code>payments-api</code> runs 30 pods, each with a Vault Agent sidecar. Agent auto-auths with Kubernetes auth as the pod\'s service account <code>payments</code>, renders secrets to files and re-renders when they change.</p><p>The Agent isn\'t a client of its own. Vault counts the identity it logs in as, and all 30 pods share one service account.</p>',
+    take:'30 pods on 1 service account = 1 client. Vault Agent, Vault Proxy and VSO are counted by the identity they use.',
+    actors:['alice',{id:'pay',mult:'×30',agent:'Vault Agent'}], auth:['oidc','k8s'], eng:['kv'], dest:['files'],
+    flows:[F('entity','alice','oidc','kv'),F('entity','pay','k8s','kv','files')],
+    ledger:[ALICE,PAY], ops:12840 },
+  { t:'Service-account churn', tag:'gotcha',
+    body:'<p>The Helm chart deletes and recreates the <code>payments</code> service account on every release. By default Kubernetes auth builds the alias from the service account <b>UID</b>, so every recreated account is a new entity. Four releases this month mean four entities.</p><p>Fix: keep the service account stable across releases, or set <code>alias_name_source=serviceaccount_name</code> on the auth role.</p>',
+    take:'Same app, 4 service-account UIDs = 4 clients.',
+    actors:['alice',{id:'pay',mult:'×30',agent:'Vault Agent',s:'SA recreated 4× this month'}], auth:['oidc','k8s'], eng:['kv'], dest:['files'],
+    flows:[F('entity','alice','oidc','kv'),F('entity','pay','k8s','kv','files')],
+    ledger:[ALICE, L('entity','payments-api','one entity per SA UID (4 releases)',4)], ops:12840 }
+]},
+{ id:'db', name:'Dynamic secrets', icon:'db', steps:[
+  { t:'A fleet requests database credentials', tag:'rule',
+    body:'<p><code>orders-svc</code> runs on 10 EC2 instances in an Auto Scaling group. Each instance signs in with AWS IAM auth against the Vault role <code>orders</code> and asks the database engine for credentials. Vault creates a short-lived PostgreSQL user for each one.</p><p>The alias defaults to the Vault role ID (<code>iam_alias=role_id</code>), so all 10 instances land on the same entity.</p>',
+    take:'10 instances on one Vault role = 1 client. The 10 database users are not clients.',
+    actors:[{id:'orders',mult:'×10'}], auth:['aws'], eng:['db'], dest:['pg'],
+    flows:[F('entity','orders','aws','db','pg')],
+    ledger:[L('entity','orders-svc','iam_alias=role_id → one entity')], ops:10 },
+  { t:'Leases and rotation are free', tag:'rule',
+    body:'<p>Credentials have a one-hour TTL. Every instance renews leases and requests fresh users around the clock: about 7,200 credentials this month.</p>',
+    take:'Credentials, leases and renewals are never counted. Still 1 client.',
+    actors:[{id:'orders',mult:'×10'}], auth:['aws'], eng:['db'], dest:['pg'],
+    flows:[F('entity','orders','aws','db','pg')],
+    ledger:[L('entity','orders-svc','iam_alias=role_id → one entity')], ops:7200 },
+  { t:'Alias per instance', tag:'gotcha',
+    body:'<p>A team changes the AWS auth config to <code>iam_alias=full_arn</code>. For an EC2 instance the assumed-role ARN includes the session name, which is the instance ID. Each instance is now its own entity, and every instance the Auto Scaling group launches adds another.</p>',
+    take:'Per-instance aliases turn 1 client into 10, and the count keeps growing as the group scales.',
+    actors:[{id:'orders',mult:'×10',s:'iam_alias = full_arn'}], auth:['aws'], eng:['db'], dest:['pg'],
+    flows:[F('entity','orders','aws','db','pg')],
+    ledger:[L('entity','orders-svc instances','one entity per instance ARN',10)], ops:7200 },
+  { t:'CI pipelines are clients too', tag:'rule',
+    body:'<p>Back to <code>iam_alias=role_id</code>. A GitHub Actions workflow runs database migrations. It signs in with JWT auth using GitHub\'s OIDC token, and the role sets <code>user_claim=repository</code>.</p>',
+    take:'One repository = one alias = 1 client, however many runs.',
+    actors:[{id:'orders',mult:'×10'},{id:'gha',s:'repo acme/orders'}], auth:['aws','jwt'], eng:['db'], dest:['pg'],
+    flows:[F('entity','orders','aws','db','pg'),F('entity','gha','jwt','db','pg')],
+    ledger:[L('entity','orders-svc','iam_alias=role_id'),L('entity','acme/orders pipeline','user_claim=repository')], ops:7460 },
+  { t:'Claim choice multiplies CI clients', tag:'gotcha',
+    body:'<p>If the role uses <code>user_claim=sub</code>, the alias is the full subject, for example <code>repo:acme/orders:ref:refs/heads/feature-x</code>. Every branch that runs the workflow becomes a new entity: 12 branches, 12 clients.</p><p>Pick a claim that names the <b>workload</b> (repository, environment) rather than each run or branch.</p>',
+    take:'user_claim=sub: one client per branch. user_claim=repository: one per repo.',
+    actors:[{id:'orders',mult:'×10'},{id:'gha',mult:'12 branches',s:'user_claim = sub'}], auth:['aws','jwt'], eng:['db'], dest:['pg'],
+    flows:[F('entity','orders','aws','db','pg'),F('entity','gha','jwt','db','pg')],
+    ledger:[L('entity','orders-svc','iam_alias=role_id'),L('entity','acme/orders branches','one entity per sub claim',12)], ops:7460 }
+]},
+{ id:'pki', name:'PKI certificates', icon:'cert', steps:[
+  { t:'Certificates issued through the API', tag:'rule',
+    body:'<p><code>cert-manager</code> uses a Vault issuer. It signs in with Kubernetes auth as one service account and calls <code>pki/sign/web</code> for every Certificate resource in the cluster: 500 certificates this month.</p>',
+    take:'Certificates issued by an authenticated client are not counted. 500 certs = 1 client.',
+    actors:[{id:'certmgr',mult:'500 certs'}], auth:['k8s'], eng:['pki'], dest:['tls'],
+    flows:[F('entity','certmgr','k8s','pki','tls')],
+    ledger:[L('entity','cert-manager','k8s alias = service account UID')], ops:500 },
+  { t:'ACME: counted per identifier set', tag:'rule',
+    body:'<p>Three web servers run standard ACME clients (certbot, Caddy) against Vault\'s ACME directory. They don\'t sign in to Vault, so there\'s no entity. Instead Vault counts each unique <b>certificate identifier</b>: the combination of CN, DNS SANs and IP SANs.</p>',
+    take:'3 distinct identifier sets = 3 ACME clients.',
+    actors:[{id:'certmgr',mult:'500 certs'},'www','api','shop'], auth:['k8s','acme'], eng:['pki'], dest:['tls'],
+    flows:[F('entity','certmgr','k8s','pki','tls'),F('acme','www','acme','pki','tls'),F('acme','api','acme','pki','tls'),F('acme','shop','acme','pki','tls')],
+    ledger:[L('entity','cert-manager','k8s alias = service account UID'),L('acme','www.example.com','identifier set'),L('acme','api.example.com','identifier set'),L('acme','shop.example.com','identifier set')], ops:503 },
+  { t:'Renewals don\'t add clients', tag:'rule',
+    body:'<p>Certificates are renewed every 30 days, and a standby server requests the same names. The identifier set stays the same across renewals, ACME accounts, mounts and namespaces, so it maps to the same client.</p>',
+    take:'Same names = same ACME client, however often you renew.',
+    actors:[{id:'certmgr',mult:'500 certs'},{id:'www',mult:'+standby'},'api','shop'], auth:['k8s','acme'], eng:['pki'], dest:['tls'],
+    flows:[F('entity','certmgr','k8s','pki','tls'),F('acme','www','acme','pki','tls'),F('acme','api','acme','pki','tls'),F('acme','shop','acme','pki','tls')],
+    ledger:[L('entity','cert-manager','k8s alias = service account UID'),L('acme','www.example.com','renewed, same identifiers'),L('acme','api.example.com','identifier set'),L('acme','shop.example.com','identifier set')], ops:1012 },
+  { t:'Per-host ACME at fleet scale', tag:'gotcha',
+    body:'<p>200 edge servers each request a certificate for their own hostname over ACME, so there are 200 identifier sets. Changing the SANs on a certificate (adding <code>www2.example.com</code>, say) also creates a new identifier set.</p><p>For large fleets, compare this with issuing through an authenticated client such as cert-manager, Vault Agent or VSO, where any number of certificates counts as 1 client.</p>',
+    take:'200 hostnames over ACME = 200 clients. 500 certs through one authenticated issuer = 1.',
+    actors:[{id:'certmgr',mult:'500 certs'},'www','api','shop',{id:'edge',mult:'×200'}], auth:['k8s','acme'], eng:['pki'], dest:['tls'],
+    flows:[F('entity','certmgr','k8s','pki','tls'),F('acme','www','acme','pki','tls'),F('acme','api','acme','pki','tls'),F('acme','shop','acme','pki','tls'),F('acme','edge','acme','pki','tls')],
+    ledger:[L('entity','cert-manager','k8s alias = service account UID'),L('acme','www / api / shop','3 identifier sets',3),L('acme','edge fleet','one identifier set per hostname',200)], ops:1212 }
+]},
+{ id:'transit', name:'Transit encryption', icon:'lock', steps:[
+  { t:'Encryption as a service', tag:'rule',
+    body:'<p><code>checkout-svc</code> runs 20 instances that all sign in with the AppRole role <code>checkout</code>. They call <code>transit/encrypt/cards</code> before writing card numbers to the database. Vault holds the key, and the application only stores ciphertext.</p><p>For AppRole, Vault builds the alias from the <b>role ID</b>, so every instance using the role shares one entity.</p>',
+    take:'20 instances on 1 AppRole role = 1 client.',
+    actors:[{id:'checkout',mult:'×20'}], auth:['approle'], eng:['transit'], dest:['cards'],
+    flows:[F('entity','checkout','approle','transit','cards')],
+    ledger:[L('entity','checkout-svc','AppRole alias = role ID')], ops:4200000 },
+  { t:'Millions of operations, still one client', tag:'rule',
+    body:'<p>Add decryption on the read path, a key rotation and a bulk <code>rewrap</code> of every stored record: close to 10 million transit calls this month.</p>',
+    take:'Encrypt, decrypt, sign, HMAC and rewrap volume never changes the client count.',
+    actors:[{id:'checkout',mult:'×20'}], auth:['approle'], eng:['transit'], dest:['cards'],
+    flows:[F('entity','checkout','approle','transit','cards')],
+    ledger:[L('entity','checkout-svc','AppRole alias = role ID')], ops:9800000 },
+  { t:'Tokens without an identity', tag:'rule',
+    body:'<p>A nightly ETL job decrypts records for reporting. An operator script creates an orphan token for each run with <code>vault token create -policy=etl-decrypt</code>. No auth method login means no entity behind the token.</p><p>Vault gives non-entity tokens a client ID built from their <b>namespace and policies</b>, so 30 runs with identical tokens count once.</p>',
+    take:'30 tokens, same namespace + policy set = 1 non-entity client.',
+    actors:[{id:'checkout',mult:'×20'},{id:'etl',mult:'30 runs'}], auth:['approle','token'], eng:['transit'], dest:['cards'],
+    flows:[F('entity','checkout','approle','transit','cards'),F('nonentity','etl','token','transit')],
+    ledger:[L('entity','checkout-svc','AppRole alias = role ID'),L('nonentity','nightly-etl tokens','namespace root + policy etl-decrypt')], ops:9800030 },
+  { t:'Role-per-instance and policy sprawl', tag:'gotcha',
+    body:'<p>Automation creates one AppRole role per instance (<code>checkout-01</code> … <code>checkout-20</code>), so each has its own role ID and its own entity. The ETL script also varies its policies between runs, mixing <code>etl-decrypt</code>, <code>etl-decrypt,audit</code> and <code>etl-decrypt,reports</code>.</p><p>Fix: one role per application, and a fixed policy set per job. Better still, give the job a real identity through AppRole or JWT.</p>',
+    take:'20 roles = 20 clients. 3 distinct policy sets = 3 non-entity clients.',
+    actors:[{id:'checkout',mult:'×20',s:'role per instance'},{id:'etl',mult:'30 runs',s:'3 policy combinations'}], auth:['approle','token'], eng:['transit'], dest:['cards'],
+    flows:[F('entity','checkout','approle','transit','cards'),F('nonentity','etl','token','transit')],
+    ledger:[L('entity','checkout-01 … 20','one role ID per instance',20),L('nonentity','nightly-etl tokens','one per policy combination',3)], ops:9800030 }
+]},
+{ id:'sync', name:'Secrets sync', icon:'sync', steps:[
+  { t:'Vault pushes secrets out', tag:'rule',
+    body:'<p>The platform team syncs 25 secrets under <code>secret/prod/</code> to AWS Secrets Manager, so cloud-native services can read them locally. Nothing signs in to Vault for this. Vault itself pushes each update.</p><p>Each synced secret is a <b>secret sync client</b>, identified by its path and namespace.</p>',
+    take:'25 synced secrets = 25 secret sync clients.',
+    actors:[], auth:[], eng:[{id:'kv',mult:'25 secrets'}], dest:['awssm'],
+    flows:[F('sync','kv','awssm')],
+    ledger:[L('sync','secret/prod/*','one per synced secret path',25)], ops:25 },
+  { t:'More destinations, same count', tag:'rule',
+    body:'<p>The same 25 secrets are associated with Azure Key Vault and GCP Secret Manager too, for a multi-cloud rollout.</p>',
+    take:'A secret synced to many destinations still counts once. Still 25.',
+    actors:[], auth:[], eng:[{id:'kv',mult:'25 secrets'}], dest:['awssm','azkv','gcpsm'],
+    flows:[F('sync','kv','awssm'),F('sync','kv','azkv'),F('sync','kv','gcpsm')],
+    ledger:[L('sync','secret/prod/*','counted once per secret, not per destination',25)], ops:75 },
+  { t:'Mixing sync with direct access', tag:'rule',
+    body:'<p>Ten more secrets are added to the sync, and Alice manages all of them in the Vault UI. Apps that read the synced copies from AWS, Azure or GCP never touch Vault, so they add nothing.</p><p>A secret stays counted for as long as its sync association is active.</p>',
+    take:'35 sync clients + 1 entity client for Alice.',
+    actors:['alice'], auth:['oidc'], eng:[{id:'kv',mult:'35 secrets'}], dest:['awssm','azkv','gcpsm'],
+    flows:[F('entity','alice','oidc','kv'),F('sync','kv','awssm'),F('sync','kv','azkv'),F('sync','kv','gcpsm')],
+    ledger:[ALICE, L('sync','secret/prod/*','one per synced secret path',35)], ops:140 }
+]},
+{ id:'ns', name:'Namespaces & clusters', icon:'layers', steps:[
+  { t:'Authenticate once at the parent', tag:'rule', ns:'platform/',
+    body:'<p>Alice signs in through OIDC mounted in the parent namespace <code>platform/</code>, then works with secrets in the child namespaces <code>team-a/</code> and <code>team-b/</code>. Her token carries the same entity ID into both.</p>',
+    take:'One entity, used across child namespaces = 1 client.',
+    actors:['alice'], auth:['oidcP'], eng:['kvA','kvB'], dest:[],
+    flows:[F('entity','alice','oidcP','kvA'),F('entity','alice','oidcP','kvB')],
+    ledger:[L('entity','Alice','entity in platform/')], ops:220 },
+  { t:'An auth mount in every namespace', tag:'gotcha', ns:'platform/',
+    body:'<p>Each team mounts its own OIDC method in its own namespace, and Alice signs in to each one. Entities belong to the namespace where you sign in, so Vault now holds two unrelated entities for Alice.</p><p>Fix: mount shared auth methods once, in a parent namespace, and grant access to child namespaces through policy or group membership.</p>',
+    take:'Same person, 2 namespaces with their own logins = 2 clients.',
+    actors:['alice'], auth:['oidcA','oidcB'], eng:['kvA','kvB'], dest:[],
+    flows:[F('entity','alice','oidcA','kvA'),F('entity','alice','oidcB','kvB')],
+    ledger:[L('entity','Alice @ team-a','entity in platform/team-a/'),L('entity','Alice @ team-b','entity in platform/team-b/')], ops:220 },
+  { t:'Separate clusters count separately', tag:'gotcha', ns:'two clusters',
+    body:'<p><code>payments-api</code> is deployed to two regions, each with its own Vault cluster. Vault records active clients per cluster and doesn\'t de-duplicate across clusters, so the same app shows up in both clusters\' reports.</p><p>How multi-cluster usage maps to your contract depends on your agreement. Confirm it with your HashiCorp account team.</p>',
+    take:'Same app on 2 clusters = counted on each cluster.',
+    actors:[{id:'pay',mult:'×30',agent:'Vault Agent',s:'east + west'}], auth:['k8sE','k8sW'], eng:['kvE','kvW'], dest:[],
+    flows:[F('entity','pay','k8sE','kvE'),F('entity','pay','k8sW','kvW')],
+    ledger:[L('entity','payments-api @ east','counted by vault-east'),L('entity','payments-api @ west','counted by vault-west')], ops:25680 }
+]}
+];
+
+/* ---------- meter ---------- */
+function makeMeter(el){
+  el.innerHTML = `
+    <h3>Billable clients</h3>
+    <div class="big"><span class="num">0</span><span class="unit">clients</span><span class="delta"></span></div>
+    <div class="period">unique identities this billing period</div>
+    <div class="bar">${Object.keys(CAT).map(k=>`<i data-k="${k}" style="background:${CAT[k].color};width:0"></i>`).join('')}</div>
+    <div class="cats">${Object.keys(CAT).map(k=>`<div class="cat" data-k="${k}"><span class="dot" style="background:${CAT[k].color}"></span>${CAT[k].name}<span class="n">0</span></div>`).join('')}</div>
+    <div class="ops"><span class="opn">0</span><span class="opl">API requests &amp; operations<br>this period</span><span class="zero">0 billed</span></div>
+    <h3 style="margin-bottom:8px">Ledger</h3>
+    <div class="ledger"></div>`;
+  const st = {total:0, ops:0, keys:new Set(), first:true};
+  const numEl = el.querySelector('.num'), opsEl = el.querySelector('.opn'), deltaEl = el.querySelector('.delta');
+  function tween(node, from, to, ms=550){
+    const t0 = performance.now();
+    const go = (t)=>{ const p=Math.min(1,(t-t0)/ms), e=1-Math.pow(1-p,3); node.textContent = fmt(from+(to-from)*e); if(p<1) requestAnimationFrame(go); };
+    requestAnimationFrame(go);
+  }
+  return function update(rows, ops, opts={}){
+    const by = {entity:0,nonentity:0,acme:0,sync:0};
+    rows.forEach(r=>by[r.c]+=r.n);
+    const total = Object.values(by).reduce((a,b)=>a+b,0);
+    Object.keys(by).forEach(k=>{
+      const c = el.querySelector(`.cat[data-k="${k}"]`);
+      c.querySelector('.n').textContent = fmt(by[k]); c.classList.toggle('zero', by[k]===0);
+      el.querySelector(`.bar i[data-k="${k}"]`).style.width = total ? (by[k]/total*100)+'%' : '0';
+    });
+    const d = total - st.total;
+    if(!st.first && d!==0 && !opts.silent){ deltaEl.textContent = (d>0?'+':'')+fmt(d); deltaEl.className='delta show '+(d>0?'up':'down'); }
+    else deltaEl.className='delta';
+    tween(numEl, st.total, total); tween(opsEl, st.ops, ops);
+    el.querySelector('.unit').textContent = total===1 ? 'client' : 'clients';
+    const led = el.querySelector('.ledger');
+    led.innerHTML = rows.length ? rows.map(r=>{
+      const key=r.c+'|'+r.l+'|'+r.n, isNew=!st.first && !st.keys.has(key) && !opts.silent;
+      return `<div class="lrow${isNew?' is-new':''}"><span class="bar4" style="background:${CAT[r.c].color}"></span>
+        <div><div class="ll">${r.l}</div><div class="lw">${r.w}</div></div>
+        <span class="lx" style="color:${CAT[r.c].color}">${r.n>1?'×'+fmt(r.n):'1'}</span></div>`;}).join('')
+      : '<div class="lempty">Nothing counted yet.</div>';
+    st.keys = new Set(rows.map(r=>r.c+'|'+r.l+'|'+r.n));
+    st.total = total; st.ops = ops; st.first = false;
+  };
+}
+
+/* ---------- guided stage ---------- */
+const $ = (s)=>document.querySelector(s);
+const stage = $('#stage'), wires = $('#wires');
+const cols = {a:$('#c-actors'), auth:$('#c-auth'), eng:$('#c-eng'), dest:$('#c-dest')};
+const updG = makeMeter($('#meter-g'));
+let sIdx = 0, stIdx = 0, flows = [], nodeEls = {};
+
+function nodeHTML(spec, kind, hot){
+  const o = typeof spec==='string' ? {id:spec} : spec;
+  const n = {...N[o.id], ...(o.s?{s:o.s}:{})};
+  const cls = {a:'actor',auth:'auth',eng:'eng',dest:'dest'}[kind];
+  const stack = o.mult && /^×/.test(o.mult);
+  return `<div class="node ${cls}${stack?' stack':''}${hot?' hot':''}" data-id="${o.id}">
+    <span class="ic">${svg(n.i)}</span>
+    <span class="tx"><div class="lbl">${n.l}</div><div class="sub">${n.s}</div>${o.agent?`<span class="agent">via ${o.agent}</span>`:''}</span>
+    ${o.mult?`<span class="mult">${o.mult}</span>`:''}</div>`;
+}
+
+function renderScenTabs(){
+  $('#scen').innerHTML = SCEN.map((s,i)=>`<button class="${i===sIdx?'on':''}" data-i="${i}">${svg(s.icon)}${s.name}</button>`).join('');
+  $('#scen').querySelectorAll('button').forEach(b=>b.onclick=()=>{sIdx=+b.dataset.i; stIdx=0; renderScenTabs(); renderStep();});
+}
+
+function renderStep(){
+  const sc = SCEN[sIdx], st = sc.steps[stIdx];
+  $('#rail').innerHTML = sc.steps.map((s,i)=>`<button class="${i<stIdx?'done':''}${i===stIdx?' here':''}${s.tag==='gotcha'?' g':''}" data-i="${i}" aria-label="Step ${i+1}: ${s.t.replace(/"/g,'')}"></button>`).join('');
+  $('#rail').querySelectorAll('button').forEach(b=>b.onclick=()=>{stIdx=+b.dataset.i; renderStep();});
+
+  const authHot = new Set(st.flows.map(f=>f.p[1]).filter(Boolean));
+  const head = (t)=>`<div class="colhead">${t}</div>`;
+  cols.a.innerHTML = head('Clients') + (st.actors.length ? st.actors.map(a=>nodeHTML(a,'a')).join('') : '<div class="empty">no one signs in</div>');
+  cols.auth.innerHTML = head('Auth methods') + (st.auth.length ? st.auth.map(a=>nodeHTML(a,'auth',authHot.has(typeof a==='string'?a:a.id))).join('') : '<div class="empty">not used</div>');
+  cols.eng.innerHTML = head('Secrets engines') + st.eng.map(a=>nodeHTML(a,'eng')).join('');
+  cols.dest.innerHTML = head('Targets') + (st.dest.length ? st.dest.map(a=>nodeHTML(a,'dest')).join('') : '<div class="empty">—</div>');
+  $('#vns').textContent = st.ns ? st.ns : 'namespace: root';
+  nodeEls = {}; stage.querySelectorAll('.node').forEach(n=>nodeEls[n.dataset.id]=n);
+
+  const narr = $('#narr'); narr.className = 'card narr ' + (st.tag||'');
+  const pillTxt = {gotcha:'Watch out', fix:'Fix', rule:'How it works'}[st.tag];
+  $('#kick').innerHTML = `<span>${sc.name} · step ${stIdx+1} of ${sc.steps.length}</span>${pillTxt?`<span class="pill ${st.tag}">${pillTxt}</span>`:''}`;
+  $('#st-title').textContent = st.t;
+  $('#st-body').innerHTML = st.body + `<div class="takeaway">${st.take}</div>`;
+  const last = stIdx===sc.steps.length-1, lastScen = sIdx===SCEN.length-1;
+  $('#prev').disabled = stIdx===0 && sIdx===0;
+  $('#next').disabled = last && lastScen;
+  $('#next').textContent = last && !lastScen ? `Next: ${SCEN[sIdx+1].name} →` : 'Next →';
+
+  updG(st.ledger, st.ops, {silent: stIdx===0});
+  history.replaceState(null,'',`#${sc.id}-${stIdx+1}`);
+  requestAnimationFrame(()=>requestAnimationFrame(buildWires));
+}
+
+function box(el){ const r=el.getBoundingClientRect(), s=stage.getBoundingClientRect(); return {x:r.left-s.left, y:r.top-s.top, w:r.width, h:r.height}; }
+function buildWires(){
+  const st = SCEN[sIdx].steps[stIdx];
+  const W = stage.clientWidth, H = stage.clientHeight;
+  wires.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  wires.innerHTML = `<defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`;
+  flows = [];
+  st.flows.forEach((f,fi)=>{
+    const els = f.p.map(id=>nodeEls[id]).filter(Boolean);
+    if(els.length<2) return;
+    let d='', prev=null;
+    els.forEach((el,i)=>{
+      const b=box(el), Lp={x:b.x,y:b.y+b.h/2}, Rp={x:b.x+b.w,y:b.y+b.h/2};
+      if(i===0){ d+=`M${Rp.x},${Rp.y}`; prev=Rp; return; }
+      const mx=(prev.x+Lp.x)/2;
+      d+=` C${mx},${prev.y} ${mx},${Lp.y} ${Lp.x},${Lp.y}`;
+      if(i<els.length-1){ d+=` L${Rp.x},${Rp.y}`; prev=Rp; }
+    });
+    const color = CAT[f.c].hex;
+    const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+    p.setAttribute('d',d); p.setAttribute('fill','none'); p.setAttribute('stroke',color); p.setAttribute('stroke-opacity','.28');
+    p.setAttribute('stroke-width','1.5'); p.setAttribute('stroke-dasharray','4 5');
+    wires.appendChild(p);
+    const len = p.getTotalLength(), dots=[];
+    for(let k=0;k<3;k++){
+      const c = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      c.setAttribute('r','3.6'); c.setAttribute('fill',color); c.setAttribute('filter','url(#glow)');
+      wires.appendChild(c); dots.push(c);
+    }
+    flows.push({p, len, dots, dur:Math.max(2.2, len/140), off:fi*0.17});
+  });
+}
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tick(t){
+  const s = t/1000;
+  flows.forEach(f=>f.dots.forEach((c,k)=>{
+    const u = reduced ? (k+.5)/3 : ((s/f.dur)+f.off+k/3)%1;
+    const pt = f.p.getPointAtLength(u*f.len);
+    c.setAttribute('cx',pt.x); c.setAttribute('cy',pt.y);
+    c.setAttribute('opacity', Math.min(1, u*8, (1-u)*8));
+  }));
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+new ResizeObserver(()=>buildWires()).observe(stage);
+
+function step(dir){
+  const sc = SCEN[sIdx];
+  if(dir>0){ if(stIdx<sc.steps.length-1) stIdx++; else if(sIdx<SCEN.length-1){ sIdx++; stIdx=0; renderScenTabs(); } else return; }
+  else { if(stIdx>0) stIdx--; else if(sIdx>0){ sIdx--; stIdx=SCEN[sIdx].steps.length-1; renderScenTabs(); } else return; }
+  renderStep();
+}
+$('#next').onclick=()=>step(1); $('#prev').onclick=()=>step(-1);
+document.addEventListener('keydown',e=>{
+  if(mode!=='guided' || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if(e.key==='ArrowRight') step(1); if(e.key==='ArrowLeft') step(-1);
+});
+
+/* ---------- sandbox ---------- */
+const T = {
+  people:{i:'user', n:'People', d:'OIDC / LDAP sign-in', f:[
+      ['users','Number of people','num',50],
+      ['both','Each uses two auth methods','chk',false],
+      ['merged','Aliases linked to one entity','chk',false],
+      ['reqs','Requests per person / month','num',300]],
+    calc:v=>{const per=(v.both&&!v.merged)?2:1; return {c:'entity', n:v.users*per, ops:v.users*v.reqs,
+      w: per===2?`<b>${v.users} people × 2</b> unlinked entities (one per auth method)`:`<b>One entity per person</b>${v.both?', aliases linked':''}`};}},
+  k8s:{i:'pod', n:'Kubernetes app', d:'Vault Agent, VSO or CSI', f:[
+      ['pods','Pods / replicas','num',30],
+      ['sas','Distinct service accounts','num',1],
+      ['src','Alias name source','sel','uid',[['uid','serviceaccount_uid (default)'],['name','serviceaccount_name']]],
+      ['redeploys','Releases that recreate the SA','num',0],
+      ['reqs','Requests per pod / month','num',400]],
+    calc:v=>{const per=v.src==='uid'?1+v.redeploys:1; return {c:'entity', n:Math.min(v.sas,v.pods||v.sas)*per, ops:v.pods*v.reqs,
+      w:`<b>${Math.min(v.sas,v.pods||v.sas)} service account${v.sas>1?'s':''}</b> → pods aren't counted${per>1?`. UID alias: <b>×${per}</b> from recreated accounts`:''}`};}},
+  aws:{i:'server', n:'EC2 / Lambda fleet', d:'AWS IAM auth', f:[
+      ['inst','Instances / functions','num',10],
+      ['roles','Vault roles used','num',1],
+      ['alias','iam_alias','sel','role_id',[['role_id','role_id (default)'],['unique_id','unique_id'],['full_arn','full_arn']]],
+      ['reqs','Requests per instance / month','num',720]],
+    calc:v=>{const per=v.alias==='full_arn'; return {c:'entity', n:per?v.inst:v.roles, ops:v.inst*v.reqs,
+      w:per?`<b>full_arn</b> includes the session name: one client per instance`:`<b>${v.alias}</b>: one client per role, however many instances`};}},
+  approle:{i:'server', n:'AppRole app', d:'VMs, on-prem, legacy', f:[
+      ['inst','Instances','num',20],
+      ['perInst','One role per instance','chk',false],
+      ['reqs','Requests per instance / month','num',50000]],
+    calc:v=>({c:'entity', n:v.perInst?v.inst:1, ops:v.inst*v.reqs,
+      w:v.perInst?`<b>${v.inst} role IDs</b>: one entity each`:`<b>One role ID</b> shared by all instances`})},
+  ci:{i:'pipe', n:'CI/CD pipeline', d:'JWT / OIDC workload identity', f:[
+      ['repos','Repositories','num',5],
+      ['branches','Active branches per repo','num',10],
+      ['claim','user_claim','sel','repository',[['repository','repository'],['sub','sub (includes ref)']]],
+      ['reqs','Pipeline runs / month','num',800]],
+    calc:v=>({c:'entity', n:v.claim==='sub'?v.repos*v.branches:v.repos, ops:v.reqs*3,
+      w:v.claim==='sub'?`<b>sub</b> includes the branch: one client per repo × branch`:`<b>One client per repository</b>, however many runs`})},
+  token:{i:'term', n:'Script with orphan tokens', d:'token auth, no entity', f:[
+      ['runs','Tokens created / month','num',30],
+      ['ns','Namespaces','num',1],
+      ['pol','Distinct policy sets','num',1]],
+    calc:v=>({c:'nonentity', n:v.ns*v.pol, ops:v.runs*20,
+      w:`<b>Namespace × policy set</b> combinations. ${fmt(v.runs)} tokens collapse into ${fmt(v.ns*v.pol)}`})},
+  acme:{i:'globe', n:'ACME certificates', d:'certbot, Caddy, cert-manager ACME', f:[
+      ['hosts','Unique identifier sets (CN + SANs)','num',50],
+      ['renew','Renewals per cert / period','num',12]],
+    calc:v=>({c:'acme', n:v.hosts, ops:v.hosts*v.renew,
+      w:`<b>One client per identifier set.</b> Renewals of the same names are free`})},
+  pkiapi:{i:'cert', n:'PKI via authenticated issuer', d:'cert-manager Vault issuer, Agent, VSO', f:[
+      ['issuers','Issuer identities','num',1],
+      ['certs','Certificates issued / month','num',500]],
+    calc:v=>({c:'entity', n:v.issuers, ops:v.certs,
+      w:`<b>Counted by the issuer's identity.</b> Certificates themselves are free`})},
+  sync:{i:'sync', n:'Secrets sync', d:'AWS / Azure / GCP / GitHub / Vercel', f:[
+      ['secrets','Secrets synced','num',25],
+      ['dests','Destinations per secret','num',2]],
+    calc:v=>({c:'sync', n:v.secrets, ops:v.secrets*v.dests*4,
+      w:`<b>One per secret</b>, however many destinations (${v.dests})`})}
+};
+let cards = [], cid = 0;
+const updS = makeMeter($('#meter-s'));
+
+$('#pal').innerHTML = Object.entries(T).map(([k,t])=>`<button data-k="${k}">${svg(t.i)}${t.n}</button>`).join('');
+$('#pal').querySelectorAll('button').forEach(b=>b.onclick=()=>{addCard(b.dataset.k); renderSandbox();});
+
+function addCard(type, vals={}){
+  const t = T[type], v = {};
+  t.f.forEach(([k,,kind,def])=>v[k]= k in vals ? vals[k] : def);
+  cards.push({id:++cid, type, v, label: vals._label||t.n});
+}
+function renderSandbox(){
+  const g = $('#sb-grid');
+  if(!cards.length){ g.innerHTML = '<div class="card sb-empty">Add the people, apps and pipelines that use Vault, or load the example estate. The meter shows how many clients they add up to.</div>'; recalc(); return; }
+  g.innerHTML = cards.map(c=>{
+    const t=T[c.type];
+    const fields = t.f.map(([k,lab,kind,def,opts])=>{
+      let inp;
+      if(kind==='num') inp=`<input type="number" min="0" step="1" value="${c.v[k]}" data-c="${c.id}" data-k="${k}">`;
+      else if(kind==='chk') inp=`<input type="checkbox" ${c.v[k]?'checked':''} data-c="${c.id}" data-k="${k}">`;
+      else inp=`<select data-c="${c.id}" data-k="${k}">${opts.map(([val,txt])=>`<option value="${val}" ${c.v[k]===val?'selected':''}>${txt}</option>`).join('')}</select>`;
+      return `<label class="f"><span>${lab}</span>${inp}</label>`;}).join('');
+    return `<div class="card sbc" data-id="${c.id}">
+      <div class="hd"><span class="ic" style="color:${CAT[t.calc(c.v).c].color}">${svg(t.i)}</span><div><b>${c.label}</b><small>${t.d}</small></div>
+      <button class="x" data-rm="${c.id}" aria-label="Remove ${c.label}">×</button></div>
+      ${fields}<div class="res" data-res="${c.id}"></div></div>`;}).join('');
+  g.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',()=>{
+    const c = cards.find(x=>x.id==el.dataset.c);
+    c.v[el.dataset.k] = el.type==='checkbox' ? el.checked : el.type==='number' ? Math.max(0,parseInt(el.value)||0) : el.value;
+    recalc();
+  }));
+  g.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{cards=cards.filter(c=>c.id!=b.dataset.rm); renderSandbox();});
+  recalc();
+}
+function recalc(){
+  let ops=0; const rows=[];
+  cards.forEach(c=>{
+    const r = T[c.type].calc(c.v); ops += r.ops;
+    rows.push({c:r.c, l:c.label, w:r.w.replace(/<[^>]+>/g,''), n:r.n});
+    const el = document.querySelector(`[data-res="${c.id}"]`);
+    if(el) el.innerHTML = `<span class="rn" style="color:${CAT[r.c].color}">${fmt(r.n)}</span><span class="rw">${CAT[r.c].name} client${r.n===1?'':'s'}<br>${r.w}<br>${fmt(r.ops)} requests / month, not billed</span>`;
+  });
+  updS(rows.filter(r=>r.n>0), ops);
+}
+function loadExample(){
+  cards=[];
+  addCard('people',{users:120,both:true,merged:false,_label:'Engineers'});
+  addCard('k8s',{pods:240,sas:18,_label:'Kubernetes microservices'});
+  addCard('aws',{inst:60,roles:4,_label:'EC2 services'});
+  addCard('approle',{inst:12,_label:'Legacy VMs'});
+  addCard('ci',{repos:40,branches:8,claim:'sub',_label:'GitHub Actions'});
+  addCard('token',{runs:90,ns:2,pol:2,_label:'Ops scripts'});
+  addCard('pkiapi',{issuers:3,certs:4200,_label:'cert-manager issuers'});
+  addCard('acme',{hosts:35,_label:'Edge / web ACME'});
+  addCard('sync',{secrets:60,dests:3,_label:'Cloud secret sync'});
+  renderSandbox();
+}
+$('#sb-example').onclick=loadExample;
+$('#sb-clear').onclick=()=>{cards=[]; renderSandbox();};
+
+/* ---------- modes ---------- */
+let mode='guided';
+function setMode(m){
+  mode=m;
+  $('#guided').hidden = m!=='guided'; $('#sandbox').hidden = m!=='sandbox';
+  $('#m-guided').classList.toggle('on',m==='guided'); $('#m-sandbox').classList.toggle('on',m==='sandbox');
+  $('#m-guided').setAttribute('aria-selected',m==='guided'); $('#m-sandbox').setAttribute('aria-selected',m==='sandbox');
+  if(m==='guided'){ requestAnimationFrame(buildWires); history.replaceState(null,'',`#${SCEN[sIdx].id}-${stIdx+1}`); }
+  else history.replaceState(null,'','#estimate');
+}
+$('#m-guided').onclick=()=>setMode('guided'); $('#m-sandbox').onclick=()=>setMode('sandbox');
+
+(function initFromHash(){
+  const h = location.hash.slice(1);
+  const m = h.match(/^([a-z]+)-(\d+)$/);
+  if(m){ const i = SCEN.findIndex(s=>s.id===m[1]); if(i>=0){ sIdx=i; stIdx=Math.min(SCEN[i].steps.length-1, Math.max(0,+m[2]-1)); } }
+  renderScenTabs(); renderStep(); loadExample();
+  if(h==='estimate') setMode('sandbox');
+})();
+</script>
+</body>
+</html>
